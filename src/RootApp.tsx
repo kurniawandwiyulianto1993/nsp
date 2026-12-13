@@ -7,6 +7,7 @@ import { ErrorBoundary } from './components/ErrorBoundary'
 import { ThemeProvider } from './contexts/ThemeContext'
 import { useThemeMode } from './hooks/useThemeMode'
 import { Theme } from '@astryxdesign/core/theme'
+import { LayerProvider } from '@astryxdesign/core/Layer'
 import { koperasiTheme } from './design/theme'
 
 const Shell = lazy(() => import('./components/Shell'))
@@ -29,11 +30,11 @@ function LoadingScreen({ label = 'Loading...' }: { label?: string }) {
   )
 }
 
-function AppThemeProvider({ children }: { children: ReactNode }) {
+export function AppThemeProvider({ children }: { children: ReactNode }) {
   const { mode } = useThemeMode()
   return (
     <Theme theme={koperasiTheme} mode={mode}>
-      {children}
+      <LayerProvider>{children}</LayerProvider>
     </Theme>
   )
 }
