@@ -177,6 +177,7 @@ export const adminRowSchema = z.object({
   totp_secret: strNull,
   two_factor_enabled: bool.optional().nullable(),
   recovery_codes: strNull,
+  token_version: num.default(0).optional(),
 });
 export type AdminRow = z.infer<typeof adminRowSchema>;
 

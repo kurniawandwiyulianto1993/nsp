@@ -707,7 +707,7 @@ describe("API Endpoints", () => {
 
       // 2. Generate a refresh token for this admin with old role "viewer" (include jti for rotation)
       const refreshToken = await sign(
-        { sub: adminId, email: "refresh-test@example.com", role: "viewer", exp: Math.floor(Date.now() / 1000) + 60 * 60, jti: crypto.randomUUID() },
+        { sub: adminId, email: "refresh-test@example.com", role: "viewer", typ: "refresh", ver: 0, exp: Math.floor(Date.now() / 1000) + 60 * 60, jti: crypto.randomUUID() },
         secretKey
       );
 

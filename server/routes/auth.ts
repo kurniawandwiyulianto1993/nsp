@@ -1,5 +1,5 @@
 import { Hono } from 'hono'
-import { sign, decode } from 'hono/jwt'
+import { sign, decode, verify } from 'hono/jwt'
 import { setCookie, getCookie, deleteCookie } from 'hono/cookie'
 import db from '../db'
 import {
@@ -108,10 +108,14 @@ auth.post('/login', async (c) => {
     const accessJti = crypto.randomUUID();
     const refreshJti = crypto.randomUUID();
 
+    const tokenVersion = Number(admin.token_version ?? 0);
+
     const payload = {
       sub: admin.id,
       email: admin.email,
       role: admin.role,
+      typ: 'access',
+      ver: tokenVersion,
       exp: accessTokenExpUnix(),
       jti: accessJti // Unique ID for token blacklist by jti
     }
@@ -121,6 +125,8 @@ auth.post('/login', async (c) => {
       sub: admin.id,
       email: admin.email,
       role: admin.role,
+      typ: 'refresh',
+      ver: tokenVersion,
       exp: refreshTokenExpUnix(),
       jti: refreshJti // Unique ID for refresh token tracking/revocation
     }
@@ -202,11 +208,15 @@ auth.post('/google', async (c) => {
     const accessJti = crypto.randomUUID();
     const refreshJti = crypto.randomUUID();
 
+    const tokenVersion = Number(admin.token_version ?? 0);
+
     // Issue JWT tokens (same as regular login) with jti claims
     const payload = {
       sub: admin.id,
       email: admin.email || googleUser.email,
       role: admin.role,
+      typ: 'access',
+      ver: tokenVersion,
       exp: accessTokenExpUnix(),
       jti: accessJti // Unique ID for token blacklist by jti
     };
@@ -216,6 +226,8 @@ auth.post('/google', async (c) => {
       sub: admin.id,
       email: admin.email || googleUser.email,
       role: admin.role,
+      typ: 'refresh',
+      ver: tokenVersion,
       exp: refreshTokenExpUnix(),
       jti: refreshJti // Unique ID for refresh token tracking/revocation
     };
@@ -259,12 +271,14 @@ auth.post('/refresh', async (c) => {
     return c.json({ success: false, message: 'No refresh token' }, 401)
   }
   try {
-    // Decode refresh token to extract jti for reuse detection
-    const decodedRefresh = decode(refreshToken);
-    const refreshJti = decodedRefresh.payload?.jti as string;
-    const adminId = decodedRefresh.payload?.sub as string;
+    // Verify refresh token signature & expiration (HS256)
+    const verifiedRefresh = await verify(refreshToken, secretKey, 'HS256');
+    const tokenType = verifiedRefresh.typ;
+    const refreshJti = typeof verifiedRefresh.jti === 'string' ? verifiedRefresh.jti.trim() : '';
+    const adminId = typeof verifiedRefresh.sub === 'string' ? verifiedRefresh.sub.trim() : '';
+    const tokenVersion = typeof verifiedRefresh.ver === 'number' ? verifiedRefresh.ver : 0;
 
-    if (!adminId) {
+    if (tokenType !== 'refresh' || !adminId || !refreshJti) {
       return c.json({ success: false, message: 'Invalid refresh token' }, 401);
     }
 
@@ -272,9 +286,10 @@ auth.post('/refresh', async (c) => {
     const isRevoked = await checkRefreshTokenRevoked(db, refreshJti);
 
     if (isRevoked) {
-      // Token reuse detected — revoke all user tokens for security
+      // Token reuse detected — increment token_version to revoke all active sessions
       console.warn(`Token reuse detected for admin ${adminId}, revoking all sessions`);
       await revokeAllAdminRefreshTokens(db, adminId);
+      deleteCookie(c, 'refreshToken', { path: '/' });
       return c.json({ success: false, message: 'Sesi tidak valid. Silakan login kembali.' }, 401);
     }
 
@@ -283,13 +298,17 @@ auth.post('/refresh', async (c) => {
       return c.json({ success: false, message: 'User no longer exists or has been deactivated' }, 401)
     }
 
-    // Blacklist old refresh token immediately (rotation) when jti is present
-    if (refreshJti) {
-      const oldRefreshExpires = decodedRefresh.payload?.exp
-        ? (decodedRefresh.payload.exp as number) * 1000
-        : Date.now() + REFRESH_TOKEN_TTL_SEC * 1000;
-      await blacklistRefreshToken(db, refreshJti, adminId, oldRefreshExpires);
+    const currentTokenVersion = Number(admin.token_version ?? 0);
+    if (tokenVersion !== currentTokenVersion) {
+      deleteCookie(c, 'refreshToken', { path: '/' });
+      return c.json({ success: false, message: 'Sesi tidak valid. Silakan login kembali.' }, 401);
     }
+
+    // Blacklist old refresh token immediately (rotation)
+    const oldRefreshExpires = typeof verifiedRefresh.exp === 'number'
+      ? verifiedRefresh.exp * 1000
+      : Date.now() + REFRESH_TOKEN_TTL_SEC * 1000;
+    await blacklistRefreshToken(db, refreshJti, adminId, oldRefreshExpires);
 
     // Generate new access and refresh tokens with fresh jti claims
     const newAccessJti = crypto.randomUUID();
@@ -299,6 +318,8 @@ auth.post('/refresh', async (c) => {
       sub: admin.id,
       email: admin.email,
       role: admin.role,
+      typ: 'access',
+      ver: currentTokenVersion,
       exp: accessTokenExpUnix(),
       jti: newAccessJti
     }
@@ -308,6 +329,8 @@ auth.post('/refresh', async (c) => {
       sub: admin.id,
       email: admin.email,
       role: admin.role,
+      typ: 'refresh',
+      ver: currentTokenVersion,
       exp: refreshTokenExpUnix(),
       jti: newRefreshJti
     }

@@ -58,7 +58,10 @@ export async function checkRefreshTokenRevoked(database: Db, jti: string): Promi
 }
 
 export async function revokeAllAdminRefreshTokens(database: Db, adminId: string): Promise<void> {
-  await database.run("DELETE FROM refresh_token_blacklist WHERE admin_id = ?", [adminId]);
+  await database.run(
+    "UPDATE admins SET token_version = COALESCE(token_version, 0) + 1 WHERE id = ?",
+    [adminId]
+  );
 }
 
 export async function blacklistRefreshToken(

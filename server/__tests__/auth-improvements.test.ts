@@ -320,16 +320,26 @@ describe("Auth Token Improvements (Issue #203)", () => {
     // happy-dom strips Cookie/Set-Cookie; use NativeRequest + minted JWTs.
     const NativeRequest = (globalThis as any).NativeRequest || Request;
 
-    async function mintRefreshToken(jti = crypto.randomUUID()) {
+    async function mintRefreshToken(
+      jti = crypto.randomUUID(),
+      overrides: Record<string, unknown> = {},
+      key = secretKey!
+    ) {
+      const adminRow = await db
+        .query("SELECT token_version FROM admins WHERE id = ?")
+        .get<{ token_version?: number }>(adminId);
       return sign(
         {
           sub: adminId,
           email: adminEmail,
           role: "superadmin",
+          typ: "refresh",
+          ver: Number(adminRow?.token_version ?? 0),
           exp: Math.floor(Date.now() / 1000) + 60 * 60,
           jti,
+          ...overrides,
         },
-        secretKey!
+        key
       );
     }
 
@@ -390,6 +400,185 @@ describe("Auth Token Improvements (Issue #203)", () => {
 
       const reuseBody = await reuseRes.json() as any;
       expect(reuseBody.success).toBe(false);
+
+      // Blacklist entry must still exist (not deleted) and token_version must have incremented
+      const stillBlacklisted = await db.query(
+        "SELECT 1 FROM refresh_token_blacklist WHERE jti_token = ?"
+      ).get(oldJti);
+      expect(stillBlacklisted).not.toBeNull();
+
+      // Reusing old token again must still fail (must NOT be resurrected)
+      const secondReuseRes = await server.fetch(
+        new NativeRequest("http://localhost/api/v1/auth/refresh", {
+          method: "POST",
+          headers: {
+            Cookie: `refreshToken=${oldRefreshToken}`,
+            "x-forwarded-for": `auth-refresh-reuse3-${Date.now()}`
+          }
+        })
+      );
+      expect(secondReuseRes.status).toBe(401);
+
+      // Another active refresh token minted at the previous token_version must also be rejected (401)
+      const adminAfterReuse = await db
+        .query("SELECT token_version FROM admins WHERE id = ?")
+        .get<{ token_version: number }>(adminId);
+      const incrementedVersion = Number(adminAfterReuse?.token_version ?? 0);
+      expect(incrementedVersion).toBeGreaterThan(0);
+
+      const staleSiblingToken = await mintRefreshToken(crypto.randomUUID(), {
+        ver: incrementedVersion - 1,
+      });
+      const staleSiblingRes = await server.fetch(
+        new NativeRequest("http://localhost/api/v1/auth/refresh", {
+          method: "POST",
+          headers: {
+            Cookie: `refreshToken=${staleSiblingToken}`,
+            "x-forwarded-for": `auth-refresh-stale-${Date.now()}`
+          }
+        })
+      );
+      expect(staleSiblingRes.status).toBe(401);
+    });
+
+    test("refresh rejects forged token signed with wrong secret", async () => {
+      await db.run("DELETE FROM rate_limits");
+      const forgedToken = await mintRefreshToken(crypto.randomUUID(), {}, "wrong-attacker-secret");
+
+      const res = await server.fetch(
+        new NativeRequest("http://localhost/api/v1/auth/refresh", {
+          method: "POST",
+          headers: {
+            Cookie: `refreshToken=${forgedToken}`,
+            "x-forwarded-for": `auth-refresh-forged-${Date.now()}`
+          }
+        })
+      );
+      expect(res.status).toBe(401);
+    });
+
+    test("refresh rejects unsigned (alg: none) JWT", async () => {
+      await db.run("DELETE FROM rate_limits");
+      const header = Buffer.from(JSON.stringify({ alg: "none", typ: "JWT" })).toString("base64url");
+      const payload = Buffer.from(JSON.stringify({
+        sub: adminId,
+        email: adminEmail,
+        role: "superadmin",
+        typ: "refresh",
+        ver: 0,
+        jti: crypto.randomUUID(),
+        exp: Math.floor(Date.now() / 1000) + 3600,
+      })).toString("base64url");
+      const unsignedToken = `${header}.${payload}.`;
+
+      const res = await server.fetch(
+        new NativeRequest("http://localhost/api/v1/auth/refresh", {
+          method: "POST",
+          headers: {
+            Cookie: `refreshToken=${unsignedToken}`,
+            "x-forwarded-for": `auth-refresh-unsigned-${Date.now()}`
+          }
+        })
+      );
+      expect(res.status).toBe(401);
+    });
+
+    test("refresh rejects access token or token without typ=refresh", async () => {
+      await db.run("DELETE FROM rate_limits");
+      const accessLikeToken = await mintRefreshToken(crypto.randomUUID(), { typ: "access" });
+
+      const res = await server.fetch(
+        new NativeRequest("http://localhost/api/v1/auth/refresh", {
+          method: "POST",
+          headers: {
+            Cookie: `refreshToken=${accessLikeToken}`,
+            "x-forwarded-for": `auth-refresh-wrong-typ-${Date.now()}`
+          }
+        })
+      );
+      expect(res.status).toBe(401);
+    });
+
+    test("refresh rejects token missing jti claim", async () => {
+      await db.run("DELETE FROM rate_limits");
+      const noJtiToken = await sign(
+        {
+          sub: adminId,
+          email: adminEmail,
+          role: "superadmin",
+          typ: "refresh",
+          ver: 0,
+          exp: Math.floor(Date.now() / 1000) + 3600,
+        },
+        secretKey!
+      );
+
+      const res = await server.fetch(
+        new NativeRequest("http://localhost/api/v1/auth/refresh", {
+          method: "POST",
+          headers: {
+            Cookie: `refreshToken=${noJtiToken}`,
+            "x-forwarded-for": `auth-refresh-nojti-${Date.now()}`
+          }
+        })
+      );
+      expect(res.status).toBe(401);
+    });
+
+    test("refresh rejects expired refresh token", async () => {
+      await db.run("DELETE FROM rate_limits");
+      const expiredToken = await mintRefreshToken(crypto.randomUUID(), {
+        exp: Math.floor(Date.now() / 1000) - 60,
+      });
+
+      const res = await server.fetch(
+        new NativeRequest("http://localhost/api/v1/auth/refresh", {
+          method: "POST",
+          headers: {
+            Cookie: `refreshToken=${expiredToken}`,
+            "x-forwarded-for": `auth-refresh-expired-${Date.now()}`
+          }
+        })
+      );
+      expect(res.status).toBe(401);
+    });
+
+    test("login after session revocation issues tokens with incremented token_version", async () => {
+      await db.run("DELETE FROM rate_limits");
+      const adminRow = await db
+        .query("SELECT token_version FROM admins WHERE id = ?")
+        .get<{ token_version: number }>(adminId);
+      const currentVer = Number(adminRow?.token_version ?? 0);
+      expect(currentVer).toBeGreaterThan(0);
+
+      const loginRes = await server.fetch(
+        new NativeRequest("http://localhost/api/v1/auth/login", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-forwarded-for": `auth-relogin-${Date.now()}`
+          },
+          body: JSON.stringify({ email: adminEmail, password: "StrongP@ss123!" })
+        })
+      );
+      expect(loginRes.status).toBe(200);
+      const loginBody = (await loginRes.json()) as any;
+      const decodedAccess = decode(loginBody.data.token);
+      expect(decodedAccess.payload.typ).toBe("access");
+      expect(decodedAccess.payload.ver).toBe(currentVer);
+
+      // Refresh token with current token_version succeeds
+      const freshRefreshToken = await mintRefreshToken(crypto.randomUUID(), { ver: currentVer });
+      const refreshRes = await server.fetch(
+        new NativeRequest("http://localhost/api/v1/auth/refresh", {
+          method: "POST",
+          headers: {
+            Cookie: `refreshToken=${freshRefreshToken}`,
+            "x-forwarded-for": `auth-relogin-refresh-${Date.now()}`
+          }
+        })
+      );
+      expect(refreshRes.status).toBe(200);
     });
   });
 
