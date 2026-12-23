@@ -220,7 +220,7 @@ describe("Security Advisory GHSA-29wq-2776-wrm2 — Stage 2 (#3 & #4)", () => {
     test("enforces domain whitelist when ssoAutoRegister is true", async () => {
       await db.run("UPDATE settings SET value = 'true' WHERE key = 'ssoAutoRegister'");
       await db.run(
-        "INSERT INTO settings (key, value) VALUES ('ssoAllowedDomains', 'koperasi.co.id, nusa.net.id') ON CONFLICT (key) DO UPDATE SET value = 'koperasi.co.id, nusa.net.id'"
+        "INSERT INTO settings (key, value) VALUES ('ssoAllowedDomains', 'koperasi.co.id, company.example.com') ON CONFLICT (key) DO UPDATE SET value = 'koperasi.co.id, company.example.com'"
       );
 
       // Non-whitelisted domain must be rejected
@@ -228,7 +228,7 @@ describe("Security Advisory GHSA-29wq-2776-wrm2 — Stage 2 (#3 & #4)", () => {
       expect(deniedRes.status).toBe(403);
 
       // Whitelisted domain is allowed and auto-registered as viewer
-      const allowedEmail = `sso-sec2-${ts}-ok@nusa.net.id`;
+      const allowedEmail = `sso-sec2-${ts}-ok@company.example.com`;
       const allowedRes = await attemptGoogleSso(allowedEmail, `gsub-ok-${ts}`);
       expect(allowedRes.status).toBe(200);
       const body = (await allowedRes.json()) as { success: boolean; data: { role: string } };
