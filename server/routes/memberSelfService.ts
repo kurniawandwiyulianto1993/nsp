@@ -2,6 +2,7 @@ import { Hono, type Context } from 'hono';
 import { getErrorMessage, getErrorStatus } from '../services/errors';
 import db from '../db';
 import type { JwtPayload } from '../types/auth';
+import { validateUploadUrl } from '../lib/uploadPathValidation';
 import {
   getEmployeeByEmail,
   getEmployeeById,
@@ -304,6 +305,14 @@ memberSelfService.post('/savings/deposit', async (c) => {
     return c.json({ success: false, errors: parsed.error.format() }, 400);
   }
 
+  if (parsed.data.proofUrl && parsed.data.proofUrl.trim()) {
+    const check = validateUploadUrl(parsed.data.proofUrl, ['savings'], memberId);
+    if (!check.valid) {
+      return c.json({ success: false, message: check.message }, 400);
+    }
+    parsed.data.proofUrl = check.normalizedUrl;
+  }
+
   try {
     const result = await createSavingsDepositRequest(db, memberId, parsed.data);
 
@@ -334,6 +343,14 @@ memberSelfService.patch('/savings/deposits/:id', async (c) => {
   const parsed = savingsDepositUpdateSchema.safeParse(body);
   if (!parsed.success) {
     return c.json({ success: false, errors: parsed.error.format() }, 400);
+  }
+
+  if (parsed.data.proofUrl && parsed.data.proofUrl.trim()) {
+    const check = validateUploadUrl(parsed.data.proofUrl, ['savings'], memberId);
+    if (!check.valid) {
+      return c.json({ success: false, message: check.message }, 400);
+    }
+    parsed.data.proofUrl = check.normalizedUrl;
   }
 
   try {
@@ -450,6 +467,14 @@ memberSelfService.post('/loans/:loanId/early-settlement-request', async (c) => {
     return c.json({ success: false, errors: parsed.error.format() }, 400);
   }
 
+  if (parsed.data.proofUrl && parsed.data.proofUrl.trim()) {
+    const check = validateUploadUrl(parsed.data.proofUrl, ['savings'], memberId);
+    if (!check.valid) {
+      return c.json({ success: false, message: check.message }, 400);
+    }
+    parsed.data.proofUrl = check.normalizedUrl;
+  }
+
   try {
     const created = await createEarlySettlementRequest(db, memberId, loanId, parsed.data);
 
@@ -505,14 +530,37 @@ const handleLoanApplication = async (c: Context) => {
     return c.json({ success: false, message: 'Lampiran dokumen pendukung wajib diunggah' }, 400);
   }
 
+  let validatedAttachmentUrl = attachmentUrl;
+  if (validatedAttachmentUrl) {
+    const check = validateUploadUrl(validatedAttachmentUrl, ['loans'], memberId);
+    if (!check.valid) {
+      return c.json({ success: false, message: check.message }, 400);
+    }
+    validatedAttachmentUrl = check.normalizedUrl;
+  }
+
+  let validatedAttachments = attachments;
+  if (validatedAttachments && validatedAttachments.length > 0) {
+    const normalizedItems = [];
+    for (const item of validatedAttachments) {
+      const itemUrl = typeof item?.url === 'string' ? item.url.trim() : '';
+      const check = validateUploadUrl(itemUrl, ['loans'], memberId);
+      if (!check.valid) {
+        return c.json({ success: false, message: check.message }, 400);
+      }
+      normalizedItems.push({ ...item, url: check.normalizedUrl });
+    }
+    validatedAttachments = normalizedItems;
+  }
+
   try {
     const result = await applyMemberLoan(db, memberId, {
       amount,
       tenor,
       purpose,
-      attachmentUrl,
+      attachmentUrl: validatedAttachmentUrl,
       attachmentName,
-      attachments,
+      attachments: validatedAttachments,
     });
 
     notifyLoanApplication({
@@ -583,9 +631,14 @@ memberSelfService.post('/loans/:id/attachments', async (c) => {
     return c.json({ success: false, message: 'File URL dan nama dokumen wajib diisi' }, 400);
   }
 
+  const urlCheck = validateUploadUrl(url, ['loans'], memberId);
+  if (!urlCheck.valid) {
+    return c.json({ success: false, message: urlCheck.message }, 400);
+  }
+
   try {
     const attachment = await addLoanAttachment(db, loanId, memberId, {
-      url,
+      url: urlCheck.normalizedUrl,
       name,
       size,
     });

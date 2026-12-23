@@ -5,6 +5,7 @@ import { join, basename, extname } from 'node:path';
 import db from '../db';
 import { secretKey } from '../middleware';
 import { isDocumentMemberAccessible } from '../services/legalDocumentService';
+import { isUploadFilenameOwnedBy } from '../lib/uploadPathValidation';
 
 const protectedFiles = new Hono();
 
@@ -73,8 +74,40 @@ async function authenticateFileRequest(c: any): Promise<AuthContextResult> {
     }
 
     const payload = (await verify(token, secretKey, 'HS256')) as Record<string, unknown>;
+    if (payload.typ === 'refresh') {
+      return {
+        authenticated: false,
+        errorStatus: 401,
+        errorMessage: 'Refresh token tidak dapat digunakan untuk mengakses dokumen',
+      };
+    }
+
     const sub = (payload.sub || payload.id || payload.memberId || '') as string;
     const role = (payload.role || 'member') as string;
+
+    if (role !== 'member' && sub) {
+      const admin = await db
+        .query('SELECT id, role, token_version FROM admins WHERE id = ?')
+        .get<{ id: string; role: string; token_version?: number | null }>(sub);
+      if (!admin) {
+        if (payload.ver !== undefined) {
+          return {
+            authenticated: false,
+            errorStatus: 401,
+            errorMessage: 'Sesi tidak valid atau akun telah dihapus',
+          };
+        }
+      } else if (
+        admin.role !== role ||
+        (payload.ver !== undefined && Number(payload.ver) !== Number(admin.token_version ?? 0))
+      ) {
+        return {
+          authenticated: false,
+          errorStatus: 401,
+          errorMessage: 'Sesi telah dicabut. Silakan login kembali.',
+        };
+      }
+    }
 
     return {
       authenticated: true,
@@ -131,8 +164,7 @@ protectedFiles.get('/loans/:filename', async (c) => {
     let isOwner = false;
 
     // Check if filename contains the ownerId directly (format: timestamp_ownerId_uuid_name)
-    const parts = safeName.split('_');
-    if (parts.length >= 4 && parts[1] === sub) {
+    if (isUploadFilenameOwnedBy(safeName, sub)) {
       isOwner = true;
     } else {
       // Look up loan record in database
@@ -201,8 +233,7 @@ protectedFiles.get('/savings/:filename', async (c) => {
     let isOwner = false;
 
     // Check if filename contains the ownerId directly
-    const parts = safeName.split('_');
-    if (parts.length >= 4 && parts[1] === sub) {
+    if (isUploadFilenameOwnedBy(safeName, sub)) {
       isOwner = true;
     } else {
       // Look up deposit record in database

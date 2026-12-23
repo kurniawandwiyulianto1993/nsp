@@ -3,6 +3,7 @@ import server from "../index";
 import db from "../db";
 import { sign, decode } from "hono/jwt";
 
+import { refreshSecretKey } from "../middleware";
 const secretKey = process.env.JWT_SECRET || Bun.env.JWT_SECRET;
 
 describe("Auth Token Improvements (Issue #203)", () => {
@@ -323,7 +324,7 @@ describe("Auth Token Improvements (Issue #203)", () => {
     async function mintRefreshToken(
       jti = crypto.randomUUID(),
       overrides: Record<string, unknown> = {},
-      key = secretKey!
+      key = refreshSecretKey
     ) {
       const adminRow = await db
         .query("SELECT token_version FROM admins WHERE id = ?")
@@ -510,7 +511,7 @@ describe("Auth Token Improvements (Issue #203)", () => {
           ver: 0,
           exp: Math.floor(Date.now() / 1000) + 3600,
         },
-        secretKey!
+        refreshSecretKey
       );
 
       const res = await server.fetch(

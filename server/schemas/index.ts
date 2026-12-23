@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import xss from 'xss'
+import { parseSafeUploadUrl } from '../lib/uploadPathValidation'
 
 /** Wrap xss so Zod transform only receives the string value. */
 const sanitize = (value: string) => xss(value)
@@ -229,7 +230,13 @@ export const loanSchema = z.object({
     .string()
     .regex(/^\d{4}-\d{2}-\d{2}$/, "Format tanggal harus YYYY-MM-DD")
     .optional(),
-  attachmentUrl: z.string().optional().nullable(),
+  attachmentUrl: z
+    .string()
+    .optional()
+    .nullable()
+    .refine((v) => !v || !v.trim() || parseSafeUploadUrl(v, ['loans']) !== null, {
+      message: "URL lampiran tidak valid. Gunakan file yang diunggah melalui sistem.",
+    }),
   attachmentName: z.string().optional().nullable(),
 })
 
@@ -643,7 +650,14 @@ export const savingsDepositCreateSchema = z.object({
   senderBank: z.string().transform(sanitize).optional().nullable(),
   senderAccount: z.string().transform(sanitize).optional().nullable(),
   senderName: z.string().transform(sanitize).optional().nullable(),
-  proofUrl: z.string().transform(sanitize).optional().nullable(),
+  proofUrl: z
+    .string()
+    .transform(sanitize)
+    .optional()
+    .nullable()
+    .refine((v) => !v || !v.trim() || parseSafeUploadUrl(v, ['savings']) !== null, {
+      message: "URL bukti transfer tidak valid. Gunakan file yang diunggah melalui sistem.",
+    }),
   proofName: z.string().transform(sanitize).optional().nullable(),
   notes: z.string().transform(sanitize).optional().nullable(),
 });
@@ -657,7 +671,14 @@ export const savingsDepositUpdateSchema = z.object({
   senderBank: z.string().transform(sanitize).optional().nullable(),
   senderAccount: z.string().transform(sanitize).optional().nullable(),
   senderName: z.string().transform(sanitize).optional().nullable(),
-  proofUrl: z.string().transform(sanitize).optional().nullable(),
+  proofUrl: z
+    .string()
+    .transform(sanitize)
+    .optional()
+    .nullable()
+    .refine((v) => !v || !v.trim() || parseSafeUploadUrl(v, ['savings']) !== null, {
+      message: "URL bukti transfer tidak valid. Gunakan file yang diunggah melalui sistem.",
+    }),
   proofName: z.string().transform(sanitize).optional().nullable(),
   notes: z.string().transform(sanitize).optional().nullable(),
 });
@@ -677,7 +698,14 @@ export const earlySettlementRequestCreateSchema = z.object({
   senderBank: z.string().transform(sanitize).optional().nullable(),
   senderAccount: z.string().transform(sanitize).optional().nullable(),
   senderName: z.string().transform(sanitize).optional().nullable(),
-  proofUrl: z.string().transform(sanitize).optional().nullable(),
+  proofUrl: z
+    .string()
+    .transform(sanitize)
+    .optional()
+    .nullable()
+    .refine((v) => !v || !v.trim() || parseSafeUploadUrl(v, ['savings']) !== null, {
+      message: "URL bukti transfer tidak valid. Gunakan file yang diunggah melalui sistem.",
+    }),
   proofName: z.string().transform(sanitize).optional().nullable(),
   notes: z.string().transform(sanitize).optional().nullable(),
 });

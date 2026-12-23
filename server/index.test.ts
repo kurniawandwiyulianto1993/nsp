@@ -2,6 +2,7 @@ import { expect, test, describe, afterAll, beforeAll } from "bun:test";
 import server, { _test } from "./index";
 import db from "./db";
 
+import { refreshSecretKey } from './middleware';
 const secretKey = process.env.JWT_SECRET as string;
 
 import { sign } from "hono/jwt";
@@ -708,7 +709,7 @@ describe("API Endpoints", () => {
       // 2. Generate a refresh token for this admin with old role "viewer" (include jti for rotation)
       const refreshToken = await sign(
         { sub: adminId, email: "refresh-test@example.com", role: "viewer", typ: "refresh", ver: 0, exp: Math.floor(Date.now() / 1000) + 60 * 60, jti: crypto.randomUUID() },
-        secretKey
+        refreshSecretKey
       );
 
       // 3. Update the role of the admin in the database to "admin"
@@ -1315,7 +1316,7 @@ describe("API Endpoints", () => {
           amount: 5000000,
           tenor: 12,
           purpose: "Renovasi Rumah",
-          attachmentUrl: "/uploads/loan-attachments/evidence.pdf",
+          attachmentUrl: `/uploads/loans/1700000000000_${memberId}_a1b2c3d4_evidence.pdf`,
           attachmentName: "evidence.pdf",
         }),
       })
@@ -1323,7 +1324,7 @@ describe("API Endpoints", () => {
     expect(resWithAtt.status).toBe(200);
     const bodyWithAtt = await resWithAtt.json();
     expect(bodyWithAtt.success).toBe(true);
-    expect(bodyWithAtt.data.attachmentUrl).toBe("/uploads/loan-attachments/evidence.pdf");
+    expect(bodyWithAtt.data.attachmentUrl).toBe(`/uploads/loans/1700000000000_${memberId}_a1b2c3d4_evidence.pdf`);
     expect(bodyWithAtt.data.attachmentName).toBe("evidence.pdf");
     expect(bodyWithAtt.data.status).toBe("Menunggu");
 
@@ -1357,7 +1358,7 @@ describe("API Endpoints", () => {
           amount: 3000000,
           tenor: 6,
           purpose: "Kuitansi Biaya Pengobatan",
-          attachmentUrl: "/uploads/loan-attachments/kuitansi.jpg",
+          attachmentUrl: `/uploads/loans/1700000000000_${memberId2}_b2c3d4e5_kuitansi.jpg`,
           attachmentName: "kuitansi.jpg",
         }),
       })
@@ -1365,7 +1366,7 @@ describe("API Endpoints", () => {
     expect(resWithAtt2.status).toBe(200);
     const bodyWithAtt2 = await resWithAtt2.json();
     expect(bodyWithAtt2.success).toBe(true);
-    expect(bodyWithAtt2.data.attachmentUrl).toBe("/uploads/loan-attachments/kuitansi.jpg");
+    expect(bodyWithAtt2.data.attachmentUrl).toBe(`/uploads/loans/1700000000000_${memberId2}_b2c3d4e5_kuitansi.jpg`);
     expect(bodyWithAtt2.data.attachmentName).toBe("kuitansi.jpg");
     expect(bodyWithAtt2.data.status).toBe("Menunggu");
 

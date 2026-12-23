@@ -11,6 +11,11 @@ if (!secretKey) {
   throw new Error('JWT_SECRET environment variable is required');
 }
 
+export const refreshSecretKey: string =
+  process.env.JWT_REFRESH_SECRET ||
+  Bun.env.JWT_REFRESH_SECRET ||
+  `${secretKey}:refresh`;
+
 type AppContext = Context<{ Variables: AppVariables }>
 
 export const authMiddleware = async (c: Context, next: Next) => {
@@ -46,18 +51,47 @@ export const authMiddleware = async (c: Context, next: Next) => {
     secret: secretKey,
     alg: 'HS256',
   })
-  let previewBlocked = false;
+  let authError: { status: 401 | 403; message: string } | null = null;
   const result = await jwtMiddleware(c, async () => {
     const payload = c.get('jwtPayload') as JwtPayload | undefined;
+    if (payload?.typ === 'refresh') {
+      authError = { status: 401, message: 'Refresh token cannot be used as access token' };
+      return;
+    }
+
+    // For admin tokens, ensure the admin still exists, role matches, and token_version has not been bumped
+    if (payload && payload.role !== 'member' && payload.sub) {
+      const admin = await db
+        .query('SELECT id, role, token_version FROM admins WHERE id = ?')
+        .get<{ id: string; role: string; token_version?: number | null }>(payload.sub);
+
+      if (!admin) {
+        if (payload.ver !== undefined) {
+          authError = { status: 401, message: 'User no longer exists or session revoked' };
+          return;
+        }
+      } else {
+        if (admin.role !== payload.role) {
+          authError = { status: 401, message: 'Session revoked due to role change' };
+          return;
+        }
+        if (payload.ver !== undefined && Number(payload.ver) !== Number(admin.token_version ?? 0)) {
+          authError = { status: 401, message: 'Session has been revoked' };
+          return;
+        }
+      }
+    }
+
     const method = c.req.method.toUpperCase();
     if (payload?.preview === true && method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS') {
-      previewBlocked = true;
+      authError = { status: 403, message: 'Forbidden: preview session is read-only' };
       return;
     }
     await next();
   });
-  if (previewBlocked) {
-    return c.json({ success: false, message: 'Forbidden: preview session is read-only' }, 403);
+  if (authError) {
+    const err = authError as { status: 401 | 403; message: string };
+    return c.json({ success: false, message: err.message }, err.status);
   }
   return result;
 }

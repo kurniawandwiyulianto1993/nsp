@@ -23,7 +23,7 @@ import {
   updateRecoveryCodes,
 } from '../services/authService'
 import { loginSchema } from '../schemas'
-import { secretKey, checkRateLimit, isKeyRateLimited, clearRateLimit } from '../middleware'
+import { secretKey, refreshSecretKey, checkRateLimit, isKeyRateLimited, clearRateLimit } from '../middleware'
 import { verifyGoogleToken } from '../google-auth'
 import { generateSecret, verifyToken, generateRecoveryCodes, totpUrl } from '../lib/totp'
 import { getClientIp } from '../lib/audit'
@@ -132,7 +132,7 @@ auth.post('/login', async (c) => {
       exp: refreshTokenExpUnix(),
       jti: refreshJti // Unique ID for refresh token tracking/revocation
     }
-    const refreshToken = await sign(refreshPayload, secretKey)
+    const refreshToken = await sign(refreshPayload, refreshSecretKey)
 
     setCookie(c, 'refreshToken', refreshToken, {
       httpOnly: true,
@@ -264,7 +264,7 @@ auth.post('/google', async (c) => {
       exp: refreshTokenExpUnix(),
       jti: refreshJti // Unique ID for refresh token tracking/revocation
     };
-    const refreshToken = await sign(refreshPayload, secretKey);
+    const refreshToken = await sign(refreshPayload, refreshSecretKey);
 
     setCookie(c, 'refreshToken', refreshToken, {
       httpOnly: true,
@@ -305,7 +305,7 @@ auth.post('/refresh', async (c) => {
   }
   try {
     // Verify refresh token signature & expiration (HS256)
-    const verifiedRefresh = await verify(refreshToken, secretKey, 'HS256');
+    const verifiedRefresh = await verify(refreshToken, refreshSecretKey, 'HS256');
     const tokenType = verifiedRefresh.typ;
     const refreshJti = typeof verifiedRefresh.jti === 'string' ? verifiedRefresh.jti.trim() : '';
     const adminId = typeof verifiedRefresh.sub === 'string' ? verifiedRefresh.sub.trim() : '';
@@ -367,7 +367,7 @@ auth.post('/refresh', async (c) => {
       exp: refreshTokenExpUnix(),
       jti: newRefreshJti
     }
-    const newRefreshToken = await sign(newRefreshPayload, secretKey)
+    const newRefreshToken = await sign(newRefreshPayload, refreshSecretKey)
 
     // Set new refresh token in cookie
     setCookie(c, 'refreshToken', newRefreshToken, {
@@ -411,6 +411,22 @@ auth.post('/logout', async (c) => {
     } catch (e) {
       // If decoding fails, log warning and skip blacklist
       console.warn('Failed to decode token for logout:', e);
+    }
+  }
+  const refreshToken = getCookie(c, 'refreshToken');
+  if (refreshToken) {
+    try {
+      const verifiedRefresh = await verify(refreshToken, refreshSecretKey, 'HS256');
+      const refreshJti = typeof verifiedRefresh.jti === 'string' ? verifiedRefresh.jti.trim() : '';
+      const adminId = typeof verifiedRefresh.sub === 'string' ? verifiedRefresh.sub.trim() : '';
+      const refreshExp = typeof verifiedRefresh.exp === 'number'
+        ? verifiedRefresh.exp * 1000
+        : Date.now() + REFRESH_TOKEN_TTL_SEC * 1000;
+      if (refreshJti && adminId) {
+        await blacklistRefreshToken(db, refreshJti, adminId, refreshExp);
+      }
+    } catch (e) {
+      console.warn('Failed to verify refresh token during admin logout:', e);
     }
   }
   deleteCookie(c, 'refreshToken', { path: '/' })
