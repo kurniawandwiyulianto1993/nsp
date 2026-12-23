@@ -1,3 +1,4 @@
+import { getPortalToken } from '../services/portalApi';
 import React, { useState, useEffect } from 'react';
 import { VStack, HStack } from '@astryxdesign/core/Stack';
 import { Heading, Text } from '@astryxdesign/core/Text';
@@ -42,7 +43,7 @@ export const EarlySettlementSimulationCard: React.FC<EarlySettlementSimulationCa
       try {
         const token =
           portalToken ||
-          (typeof localStorage !== 'undefined' ? localStorage.getItem('portal_token') : null);
+          getPortalToken();
 
         const [quoteJson, reqJson] = await Promise.all([
           portalApi.get<EarlySettlementQuote>(
@@ -237,7 +238,7 @@ export const EarlySettlementSimulationCard: React.FC<EarlySettlementSimulationCa
         loanPurpose={loanPurpose}
         portalToken={
           portalToken ||
-          (typeof localStorage !== 'undefined' ? localStorage.getItem('portal_token') : null)
+          getPortalToken()
         }
         coopBank={coopBank}
         initialSenderName={memberName}

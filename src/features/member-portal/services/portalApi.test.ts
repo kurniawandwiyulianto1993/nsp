@@ -1,5 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import { portalApi, setPortalUnauthorizedHandler } from './portalApi';
+import {
+  clearMemberToken,
+  getMemberToken,
+  setMemberToken,
+} from '../../../lib/tokenStore';
 
 describe('portalApi client (#381)', () => {
   let fetchSpy: ReturnType<typeof spyOn>;
@@ -7,16 +12,18 @@ describe('portalApi client (#381)', () => {
   beforeEach(() => {
     localStorage.clear();
     sessionStorage.clear();
+    clearMemberToken();
     setPortalUnauthorizedHandler(null);
   });
 
   afterEach(() => {
     fetchSpy?.mockRestore?.();
+    clearMemberToken();
     setPortalUnauthorizedHandler(null);
   });
 
-  it('attaches Authorization Bearer header from memberToken storage', async () => {
-    localStorage.setItem('memberToken', 'tok-member-123');
+  it('attaches Authorization Bearer header from in-memory memberToken store', async () => {
+    setMemberToken('tok-member-123');
     fetchSpy = spyOn(globalThis, 'fetch').mockResolvedValue(
       new Response(JSON.stringify({ success: true, data: { id: 'm1' } }), { status: 200 })
     );
@@ -28,10 +35,11 @@ describe('portalApi client (#381)', () => {
     const [, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
     const headers = new Headers(init.headers);
     expect(headers.get('Authorization')).toBe('Bearer tok-member-123');
+    expect(init.credentials).toBe('include');
   });
 
   it('skips Authorization header when skipAuth is true', async () => {
-    localStorage.setItem('memberToken', 'tok-member-123');
+    setMemberToken('tok-member-123');
     fetchSpy = spyOn(globalThis, 'fetch').mockResolvedValue(
       new Response(JSON.stringify({ success: true, data: { token: 'new-tok' } }), { status: 200 })
     );
@@ -64,7 +72,7 @@ describe('portalApi client (#381)', () => {
   });
 
   it('clears tokens and triggers unauthorized handler on 401 response', async () => {
-    localStorage.setItem('memberToken', 'expired-tok');
+    setMemberToken('expired-tok');
     sessionStorage.setItem('memberPreviewToken', 'expired-preview');
     let handlerCalled = false;
     setPortalUnauthorizedHandler(() => {
@@ -79,6 +87,7 @@ describe('portalApi client (#381)', () => {
 
     expect(res.success).toBe(false);
     expect(res.message).toBe('Token expired');
+    expect(getMemberToken()).toBeNull();
     expect(localStorage.getItem('memberToken')).toBeNull();
     expect(sessionStorage.getItem('memberPreviewToken')).toBeNull();
     expect(handlerCalled).toBe(true);

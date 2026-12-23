@@ -1,3 +1,4 @@
 [test]
-environment = "happy-dom"
+# Happy DOM is registered inside test-setup.ts AFTER capturing Bun's native Request/Headers
+# (required so server tests can send Cookie headers without happy-dom stripping them).
 preload = ["./test-setup.ts"]

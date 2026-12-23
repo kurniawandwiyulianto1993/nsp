@@ -96,7 +96,7 @@ export function createBaselineMigration(db: {
 
       // Default setting introduced by historical 0006 (idempotent)
       await db.run(
-        `INSERT INTO settings (key, value) VALUES ('ssoAutoRegister', 'true') ON CONFLICT (key) DO NOTHING`
+        `INSERT INTO settings (key, value) VALUES ('ssoAutoRegister', 'false') ON CONFLICT (key) DO NOTHING`
       );
     },
   };

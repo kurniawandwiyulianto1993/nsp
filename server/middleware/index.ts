@@ -5,11 +5,17 @@ import db from '../db'
 import { hasPermission, type Permission } from '../../shared/permissions'
 import type { AppVariables, JwtPayload } from '../types/auth'
 import { isPublicAuthPath } from '../lib/authPaths'
+import { getClientIp } from '../lib/audit'
 
 export const secretKey: string = process.env.JWT_SECRET || Bun.env.JWT_SECRET || '';
 if (!secretKey) {
   throw new Error('JWT_SECRET environment variable is required');
 }
+
+export const refreshSecretKey: string =
+  process.env.JWT_REFRESH_SECRET ||
+  Bun.env.JWT_REFRESH_SECRET ||
+  `${secretKey}:refresh`;
 
 type AppContext = Context<{ Variables: AppVariables }>
 
@@ -46,7 +52,49 @@ export const authMiddleware = async (c: Context, next: Next) => {
     secret: secretKey,
     alg: 'HS256',
   })
-  return jwtMiddleware(c, next)
+  let authError: { status: 401 | 403; message: string } | null = null;
+  const result = await jwtMiddleware(c, async () => {
+    const payload = c.get('jwtPayload') as JwtPayload | undefined;
+    if (payload?.typ === 'refresh') {
+      authError = { status: 401, message: 'Refresh token cannot be used as access token' };
+      return;
+    }
+
+    // For admin tokens, ensure the admin still exists, role matches, and token_version has not been bumped
+    if (payload && payload.role !== 'member' && payload.sub) {
+      const admin = await db
+        .query('SELECT id, role, token_version FROM admins WHERE id = ?')
+        .get<{ id: string; role: string; token_version?: number | null }>(payload.sub);
+
+      if (!admin) {
+        if (payload.ver !== undefined) {
+          authError = { status: 401, message: 'User no longer exists or session revoked' };
+          return;
+        }
+      } else {
+        if (admin.role !== payload.role) {
+          authError = { status: 401, message: 'Session revoked due to role change' };
+          return;
+        }
+        if (payload.ver !== undefined && Number(payload.ver) !== Number(admin.token_version ?? 0)) {
+          authError = { status: 401, message: 'Session has been revoked' };
+          return;
+        }
+      }
+    }
+
+    const method = c.req.method.toUpperCase();
+    if (payload?.preview === true && method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS') {
+      authError = { status: 403, message: 'Forbidden: preview session is read-only' };
+      return;
+    }
+    await next();
+  });
+  if (authError) {
+    const err = authError as { status: 401 | 403; message: string };
+    return c.json({ success: false, message: err.message }, err.status);
+  }
+  return result;
 }
 
 export const requirePermission = (permission: Permission) => {
@@ -169,16 +217,7 @@ export const apiRateLimit = async (c: Context, next: Next) => {
     return next(); // Skip rate limiting when behind nginx or disabled
   }
 
-  const ip =
-    c.req.header('x-forwarded-for')?.split(',')[0]?.trim() ||
-    c.req.header('x-real-ip') ||
-    (() => {
-      try {
-        return getConnInfo(c).remote?.address || 'unknown-ip';
-      } catch {
-        return 'unknown-ip';
-      }
-    })();
+  const ip = getClientIp(c);
   const allowed = await checkRateLimit(`api:${ip}`, 60, 60 * 1000); // 60 req/min per IP
 
   if (!allowed) {

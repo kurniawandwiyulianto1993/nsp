@@ -1,3 +1,4 @@
+import { setAdminToken, clearAdminToken } from "../lib/tokenStore";
 import { expect, test, describe, afterEach, spyOn } from "bun:test";
 import { render, screen, cleanup, waitFor, fireEvent } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
@@ -25,10 +26,11 @@ describe("Shell Component", () => {
   afterEach(() => {
     cleanup();
     localStorage.clear();
+    clearAdminToken();
   });
 
   test("shows Hak Akses menu for superadmin role", async () => {
-    localStorage.setItem("token", "test-token");
+    setAdminToken("test-token");
     localStorage.setItem("role", "superadmin");
     spyOn(apiModule.api, "get").mockResolvedValue({});
     renderShell();
@@ -37,7 +39,7 @@ describe("Shell Component", () => {
   });
 
   test("hides Hak Akses menu for viewer role", async () => {
-    localStorage.setItem("token", "test-token");
+    setAdminToken("test-token");
     localStorage.setItem("role", "viewer");
     spyOn(apiModule.api, "get").mockResolvedValue({});
     renderShell();
@@ -46,7 +48,7 @@ describe("Shell Component", () => {
   });
 
   test("hides financial analytics nav for viewer role", async () => {
-    localStorage.setItem("token", "test-token");
+    setAdminToken("test-token");
     localStorage.setItem("role", "viewer");
     spyOn(apiModule.api, "get").mockResolvedValue({});
     renderShell();
@@ -56,7 +58,7 @@ describe("Shell Component", () => {
   });
 
   test("shows financial analytics nav for admin role", async () => {
-    localStorage.setItem("token", "test-token");
+    setAdminToken("test-token");
     localStorage.setItem("role", "admin");
     spyOn(apiModule.api, "get").mockResolvedValue({});
     renderShell();
@@ -66,7 +68,7 @@ describe("Shell Component", () => {
   });
 
   test("shows Kotak Masukan & Bug nav item", async () => {
-    localStorage.setItem("token", "test-token");
+    setAdminToken("test-token");
     localStorage.setItem("role", "admin");
     spyOn(apiModule.api, "get").mockResolvedValue({});
     renderShell();
@@ -74,7 +76,7 @@ describe("Shell Component", () => {
   });
 
   test("shows badge counters when pending actions exist", async () => {
-    localStorage.setItem("token", "test-token");
+    setAdminToken("test-token");
     localStorage.setItem("role", "admin");
     spyOn(apiModule.api, "get").mockImplementation(((async (path: string) => {
       if (path.includes("pending-actions")) {
@@ -102,7 +104,7 @@ describe("Shell Component", () => {
   });
 
   test("toggles demo privacy mode and displays reminder banner", async () => {
-    localStorage.setItem("token", "test-token");
+    setAdminToken("test-token");
     localStorage.setItem("role", "admin");
     spyOn(apiModule.api, "get").mockResolvedValue({});
     renderShell();
@@ -124,7 +126,7 @@ describe("Shell Component", () => {
   });
 
   test("shows Dokumen & Legalitas section with Legalitas & Tata Kelola and Buku Agenda Surat (#403)", async () => {
-    localStorage.setItem("token", "test-token");
+    setAdminToken("test-token");
     localStorage.setItem("role", "admin");
     spyOn(apiModule.api, "get").mockResolvedValue({});
     renderShell();

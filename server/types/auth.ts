@@ -7,6 +7,10 @@ export interface JwtPayload {
   role: string;
   exp: number;
   jti?: string;
+  typ?: string;
+  ver?: number;
+  preview?: boolean;
+  impersonatedBy?: string;
 }
 
 /** Hono Variables binding for authenticated routes. */

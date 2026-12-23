@@ -2,6 +2,8 @@ import { Hono } from 'hono'
 import db from '../db'
 import { settingsSchema } from '../schemas'
 import { requirePermission } from '../middleware'
+import { hasPermission } from '../../shared/permissions'
+import type { JwtPayload } from '../types/auth'
 import { clearStatsCache } from './stats'
 import { audit, getActor, getClientIp } from '../lib/audit'
 import { sendWaTestMessage } from '../services/waNotificationService'
@@ -9,6 +11,7 @@ import {
   getPublicBranding,
   getAllSettings,
   updateAllSettings,
+  REDACTED_SETTING_VALUE,
 } from '../services/settingsService'
 
 const settings = new Hono()
@@ -23,7 +26,9 @@ settings.get('/branding', async (c) => {
 })
 
 settings.get('/', requirePermission('read:settings'), async (c) => {
-  const settingsObj = await getAllSettings(db)
+  const payload = c.get('jwtPayload') as JwtPayload | undefined
+  const canManageSecrets = Boolean(payload?.role && hasPermission(payload.role, 'update:settings'))
+  const settingsObj = await getAllSettings(db, { canManageSecrets })
   return c.json({ success: true, data: settingsObj })
 })
 
@@ -33,7 +38,7 @@ settings.post('/test-wa', requirePermission('update:settings'), async (c) => {
     db,
     target: body.target,
     webhookUrl: body.webhookUrl,
-    token: body.token,
+    token: body.token === REDACTED_SETTING_VALUE ? undefined : body.token,
   });
   return c.json(result, result.success ? 200 : 400);
 })

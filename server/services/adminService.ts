@@ -64,7 +64,7 @@ export async function updateAdminRole(
     .query("SELECT email, role FROM admins WHERE id = ?")
     .get<Pick<AdminPublic, "email" | "role">>(id);
 
-  await database.run("UPDATE admins SET role = ? WHERE id = ?", [role, id]);
+  await database.run("UPDATE admins SET role = ?, token_version = COALESCE(token_version, 0) + 1 WHERE id = ?", [role, id]);
   return before;
 }
 

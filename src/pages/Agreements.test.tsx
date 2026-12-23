@@ -1,3 +1,4 @@
+import { setAdminToken, clearAdminToken } from "../lib/tokenStore";
 import { expect, test, describe, afterEach, spyOn } from "bun:test";
 import { render, screen, cleanup, waitFor, fireEvent } from "@testing-library/react";
 import Agreements from "./Agreements";
@@ -9,10 +10,11 @@ describe("Agreements Page (#404)", () => {
   afterEach(() => {
     cleanup();
     localStorage.clear();
+    clearAdminToken();
   });
 
   test("renders agreements table, template modal, create dialog, and delete confirm dialog", async () => {
-    localStorage.setItem("token", "test-token");
+    setAdminToken("test-token");
     localStorage.setItem("role", "admin");
 
     const sampleAgreements: AgreementRow[] = [

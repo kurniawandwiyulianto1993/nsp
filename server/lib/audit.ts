@@ -1,4 +1,5 @@
 import type { Context } from 'hono';
+import { getConnInfo } from 'hono/bun';
 import type { AppVariables, JwtPayload } from '../types/auth';
 
 /**
@@ -119,11 +120,38 @@ export function getActor(c: Context): string {
   return getJwtPayload(c)?.email || 'system';
 }
 
-/** Extract client IP from request headers (handles proxies). */
+/**
+ * Extract client IP safely behind a reverse proxy.
+ * Uses the rightmost untrusted hop in X-Forwarded-For (controlled by TRUSTED_PROXY_COUNT, default 1)
+ * so clients cannot spoof arbitrary leftmost X-Forwarded-For values to bypass rate limiting.
+ */
 export function getClientIp(c: Context): string {
-  return (
-    c.req.header('x-forwarded-for')?.split(',')[0]?.trim() ||
-    c.req.header('x-real-ip') ||
-    'unknown'
-  );
+  const rawTrustCount = process.env.TRUSTED_PROXY_COUNT ?? Bun.env.TRUSTED_PROXY_COUNT;
+  const parsedCount = rawTrustCount !== undefined ? Number.parseInt(rawTrustCount, 10) : 1;
+  const trustedProxyCount = Number.isFinite(parsedCount) && parsedCount >= 0 ? parsedCount : 1;
+
+  if (trustedProxyCount > 0) {
+    const xff = c.req.header('x-forwarded-for');
+    if (xff) {
+      const hops = xff
+        .split(',')
+        .map((part) => part.trim())
+        .filter((part) => part.length > 0);
+      if (hops.length > 0) {
+        const clientIndex = Math.max(0, hops.length - trustedProxyCount);
+        return hops[clientIndex];
+      }
+    }
+
+    const realIp = c.req.header('x-real-ip')?.trim();
+    if (realIp) {
+      return realIp;
+    }
+  }
+
+  try {
+    return getConnInfo(c).remote?.address || 'unknown';
+  } catch {
+    return 'unknown';
+  }
 }

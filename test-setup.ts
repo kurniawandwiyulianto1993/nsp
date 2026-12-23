@@ -3,11 +3,17 @@ process.env.DATABASE_URL = process.env.DATABASE_URL || "postgres://koperasi:kope
 process.env.NUSANET_SSO_CLIENT_ID = process.env.NUSANET_SSO_CLIENT_ID || "test-client-id";
 process.env.NUSANET_SSO_CLIENT_SECRET = process.env.NUSANET_SSO_CLIENT_SECRET || "test-client-secret";
 
-(globalThis as any).NativeRequest = Request;
-(globalThis as any).NativeHeaders = Headers;
+if (!(globalThis as any).NativeRequest) {
+    (globalThis as any).NativeRequest = Request;
+}
+if (!(globalThis as any).NativeHeaders) {
+    (globalThis as any).NativeHeaders = Headers;
+}
 
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
-GlobalRegistrator.register();
+if (!GlobalRegistrator.isRegistered) {
+    GlobalRegistrator.register();
+}
 
 const originalGetComputedStyle = window.getComputedStyle;
 window.getComputedStyle = (elt) => {

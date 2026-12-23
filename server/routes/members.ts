@@ -144,7 +144,7 @@ members.put('/:id', requirePermission('update:members'), async (c) => {
  * Admin impersonation: short-lived member JWT to preview /portal as that member.
  * Does not require the member to have portal password set.
  */
-members.post('/:id/impersonate', requirePermission('read:members'), async (c) => {
+members.post('/:id/impersonate', requirePermission('impersonate:members'), async (c) => {
   const id = requireRouteParam(c, 'id')
   const member = await getMemberForImpersonation(db, id)
 
@@ -159,6 +159,8 @@ members.post('/:id/impersonate', requirePermission('read:members'), async (c) =>
     email: member.email || member.id,
     role: 'member',
     name: member.name,
+    typ: 'access',
+    jti: crypto.randomUUID(),
     impersonatedBy: actor,
     preview: true,
     exp: Math.floor(Date.now() / 1000) + expSec,

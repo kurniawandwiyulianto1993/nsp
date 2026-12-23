@@ -1,5 +1,5 @@
 import { Hono } from 'hono'
-import { sign, decode } from 'hono/jwt'
+import { sign, decode, verify } from 'hono/jwt'
 import { setCookie, getCookie, deleteCookie } from 'hono/cookie'
 import db from '../db'
 import {
@@ -7,6 +7,8 @@ import {
   findAdminById,
   findAdminByGoogleOrEmail,
   getSsoAutoRegisterSetting,
+  getSsoAllowedDomains,
+  isEmailDomainAllowed,
   createSsoAdmin,
   linkGoogleAccount,
   checkRefreshTokenRevoked,
@@ -21,9 +23,9 @@ import {
   updateRecoveryCodes,
 } from '../services/authService'
 import { loginSchema } from '../schemas'
-import { secretKey, checkRateLimit, isKeyRateLimited, clearRateLimit } from '../middleware'
+import { secretKey, refreshSecretKey, checkRateLimit, isKeyRateLimited, clearRateLimit } from '../middleware'
 import { verifyGoogleToken } from '../google-auth'
-import { generateSecret, verifyToken, generateRecoveryCodes, totpUrl } from '../lib/totp'
+import { generateSecret, verifyToken, generateRecoveryCodes, hashRecoveryCodes, consumeRecoveryCode, totpUrl } from '../lib/totp'
 import { getClientIp } from '../lib/audit'
 import {
   accessTokenExpUnix,
@@ -53,7 +55,7 @@ auth.post('/login', async (c) => {
 
     const { email, password } = parsed.data
     const normalizedEmail = email.toLowerCase().trim()
-    const emailKey = `login:failed:email:${normalizedEmail}`
+    const emailKey = `admin-login:failed:email:${normalizedEmail}`
 
     if (await isKeyRateLimited(emailKey, 5)) {
       return c.json({
@@ -80,8 +82,9 @@ auth.post('/login', async (c) => {
 
     // Check if user has 2FA enabled
     if (admin.two_factor_enabled) {
-      const token = body.token;
-      if (!token) {
+      const token = typeof body.token === 'string' ? body.token.trim() : '';
+      const recoveryCode = typeof body.recoveryCode === 'string' ? body.recoveryCode.trim() : '';
+      if (!token && !recoveryCode) {
         return c.json({
           success: true,
           requiresTotp: true,
@@ -89,13 +92,21 @@ auth.post('/login', async (c) => {
         }, 200);
       }
 
-      // Verify TOTP token
-      if (!admin.totp_secret) {
-        await checkRateLimit(emailKey, 5, 15 * 60 * 1000)
-        return c.json({ success: false, message: 'Invalid two-factor authentication code' }, 401);
+      let twoFactorValid = false;
+      if (token && admin.totp_secret) {
+        twoFactorValid = verifyToken(admin.totp_secret, token);
       }
-      const valid = verifyToken(admin.totp_secret, token);
-      if (!valid) {
+
+      if (!twoFactorValid && (recoveryCode || token)) {
+        const candidate = recoveryCode || token;
+        const consumed = consumeRecoveryCode(admin.recovery_codes, candidate);
+        if (consumed.valid) {
+          twoFactorValid = true;
+          await updateRecoveryCodes(db, admin.id, consumed.remainingCodes);
+        }
+      }
+
+      if (!twoFactorValid) {
         await checkRateLimit(emailKey, 5, 15 * 60 * 1000)
         return c.json({ success: false, message: 'Invalid two-factor authentication code' }, 401);
       }
@@ -108,10 +119,14 @@ auth.post('/login', async (c) => {
     const accessJti = crypto.randomUUID();
     const refreshJti = crypto.randomUUID();
 
+    const tokenVersion = Number(admin.token_version ?? 0);
+
     const payload = {
       sub: admin.id,
       email: admin.email,
       role: admin.role,
+      typ: 'access',
+      ver: tokenVersion,
       exp: accessTokenExpUnix(),
       jti: accessJti // Unique ID for token blacklist by jti
     }
@@ -121,10 +136,20 @@ auth.post('/login', async (c) => {
       sub: admin.id,
       email: admin.email,
       role: admin.role,
+      typ: 'refresh',
+      ver: tokenVersion,
       exp: refreshTokenExpUnix(),
       jti: refreshJti // Unique ID for refresh token tracking/revocation
     }
-    const refreshToken = await sign(refreshPayload, secretKey)
+    const refreshToken = await sign(refreshPayload, refreshSecretKey)
+
+    setCookie(c, 'accessToken', accessToken, {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: 'Strict',
+      maxAge: ACCESS_TOKEN_TTL_SEC,
+      path: '/'
+    })
 
     setCookie(c, 'refreshToken', refreshToken, {
       httpOnly: true,
@@ -177,6 +202,14 @@ auth.post('/google', async (c) => {
       const ssoAllowed = await getSsoAutoRegisterSetting(db);
 
       if (ssoAllowed) {
+        const allowedDomains = await getSsoAllowedDomains(db);
+        if (!isEmailDomainAllowed(googleUser.email, allowedDomains)) {
+          return c.json({
+            success: false,
+            message: 'Domain email tidak diizinkan untuk pendaftaran SSO otomatis. Hubungi admin.'
+          }, 403);
+        }
+
         // Auto-register new admin with viewer role
         const id = crypto.randomUUID();
         await createSsoAdmin(db, {
@@ -186,15 +219,38 @@ auth.post('/google', async (c) => {
           name: googleUser.name,
           avatarUrl: googleUser.picture,
         });
-        admin = { id, email: googleUser.email, role: 'viewer' };
+        admin = { id, email: googleUser.email, role: 'viewer', token_version: 0 };
       } else {
         return c.json({
           success: false,
           message: 'Akun belum terdaftar. Hubungi admin untuk mendaftar.'
         }, 403);
       }
-    } else if (!admin.google_id) {
-      // Link Google account to existing admin (first Google login)
+    }
+
+    // Enforce 2FA if enabled for this admin (prevent Google SSO from bypassing TOTP)
+    if (admin.two_factor_enabled) {
+      const totpToken = typeof body.token === 'string' ? body.token.trim() : '';
+      if (!totpToken) {
+        return c.json({
+          success: true,
+          requiresTotp: true,
+          data: { userId: admin.id, email: admin.email || googleUser.email }
+        }, 200);
+      }
+
+      if (!admin.totp_secret) {
+        return c.json({ success: false, message: 'Invalid two-factor authentication code' }, 401);
+      }
+
+      const valid = verifyToken(admin.totp_secret, totpToken);
+      if (!valid) {
+        return c.json({ success: false, message: 'Invalid two-factor authentication code' }, 401);
+      }
+    }
+
+    if (!admin.google_id) {
+      // Link Google account to existing admin (first Google login, after 2FA check)
       await linkGoogleAccount(db, admin.id, googleUser.sub, googleUser.name, googleUser.picture);
     }
 
@@ -202,11 +258,15 @@ auth.post('/google', async (c) => {
     const accessJti = crypto.randomUUID();
     const refreshJti = crypto.randomUUID();
 
+    const tokenVersion = Number(admin.token_version ?? 0);
+
     // Issue JWT tokens (same as regular login) with jti claims
     const payload = {
       sub: admin.id,
       email: admin.email || googleUser.email,
       role: admin.role,
+      typ: 'access',
+      ver: tokenVersion,
       exp: accessTokenExpUnix(),
       jti: accessJti // Unique ID for token blacklist by jti
     };
@@ -216,10 +276,20 @@ auth.post('/google', async (c) => {
       sub: admin.id,
       email: admin.email || googleUser.email,
       role: admin.role,
+      typ: 'refresh',
+      ver: tokenVersion,
       exp: refreshTokenExpUnix(),
       jti: refreshJti // Unique ID for refresh token tracking/revocation
     };
-    const refreshToken = await sign(refreshPayload, secretKey);
+    const refreshToken = await sign(refreshPayload, refreshSecretKey);
+
+    setCookie(c, 'accessToken', accessToken, {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: 'Strict',
+      maxAge: ACCESS_TOKEN_TTL_SEC,
+      path: '/'
+    });
 
     setCookie(c, 'refreshToken', refreshToken, {
       httpOnly: true,
@@ -259,12 +329,14 @@ auth.post('/refresh', async (c) => {
     return c.json({ success: false, message: 'No refresh token' }, 401)
   }
   try {
-    // Decode refresh token to extract jti for reuse detection
-    const decodedRefresh = decode(refreshToken);
-    const refreshJti = decodedRefresh.payload?.jti as string;
-    const adminId = decodedRefresh.payload?.sub as string;
+    // Verify refresh token signature & expiration (HS256)
+    const verifiedRefresh = await verify(refreshToken, refreshSecretKey, 'HS256');
+    const tokenType = verifiedRefresh.typ;
+    const refreshJti = typeof verifiedRefresh.jti === 'string' ? verifiedRefresh.jti.trim() : '';
+    const adminId = typeof verifiedRefresh.sub === 'string' ? verifiedRefresh.sub.trim() : '';
+    const tokenVersion = typeof verifiedRefresh.ver === 'number' ? verifiedRefresh.ver : 0;
 
-    if (!adminId) {
+    if (tokenType !== 'refresh' || !adminId || !refreshJti) {
       return c.json({ success: false, message: 'Invalid refresh token' }, 401);
     }
 
@@ -272,9 +344,10 @@ auth.post('/refresh', async (c) => {
     const isRevoked = await checkRefreshTokenRevoked(db, refreshJti);
 
     if (isRevoked) {
-      // Token reuse detected — revoke all user tokens for security
+      // Token reuse detected — increment token_version to revoke all active sessions
       console.warn(`Token reuse detected for admin ${adminId}, revoking all sessions`);
       await revokeAllAdminRefreshTokens(db, adminId);
+      deleteCookie(c, 'refreshToken', { path: '/' });
       return c.json({ success: false, message: 'Sesi tidak valid. Silakan login kembali.' }, 401);
     }
 
@@ -283,13 +356,17 @@ auth.post('/refresh', async (c) => {
       return c.json({ success: false, message: 'User no longer exists or has been deactivated' }, 401)
     }
 
-    // Blacklist old refresh token immediately (rotation) when jti is present
-    if (refreshJti) {
-      const oldRefreshExpires = decodedRefresh.payload?.exp
-        ? (decodedRefresh.payload.exp as number) * 1000
-        : Date.now() + REFRESH_TOKEN_TTL_SEC * 1000;
-      await blacklistRefreshToken(db, refreshJti, adminId, oldRefreshExpires);
+    const currentTokenVersion = Number(admin.token_version ?? 0);
+    if (tokenVersion !== currentTokenVersion) {
+      deleteCookie(c, 'refreshToken', { path: '/' });
+      return c.json({ success: false, message: 'Sesi tidak valid. Silakan login kembali.' }, 401);
     }
+
+    // Blacklist old refresh token immediately (rotation)
+    const oldRefreshExpires = typeof verifiedRefresh.exp === 'number'
+      ? verifiedRefresh.exp * 1000
+      : Date.now() + REFRESH_TOKEN_TTL_SEC * 1000;
+    await blacklistRefreshToken(db, refreshJti, adminId, oldRefreshExpires);
 
     // Generate new access and refresh tokens with fresh jti claims
     const newAccessJti = crypto.randomUUID();
@@ -299,6 +376,8 @@ auth.post('/refresh', async (c) => {
       sub: admin.id,
       email: admin.email,
       role: admin.role,
+      typ: 'access',
+      ver: currentTokenVersion,
       exp: accessTokenExpUnix(),
       jti: newAccessJti
     }
@@ -308,10 +387,20 @@ auth.post('/refresh', async (c) => {
       sub: admin.id,
       email: admin.email,
       role: admin.role,
+      typ: 'refresh',
+      ver: currentTokenVersion,
       exp: refreshTokenExpUnix(),
       jti: newRefreshJti
     }
-    const newRefreshToken = await sign(newRefreshPayload, secretKey)
+    const newRefreshToken = await sign(newRefreshPayload, refreshSecretKey)
+
+    setCookie(c, 'accessToken', newAccessToken, {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: 'Strict',
+      maxAge: ACCESS_TOKEN_TTL_SEC,
+      path: '/'
+    })
 
     // Set new refresh token in cookie
     setCookie(c, 'refreshToken', newRefreshToken, {
@@ -334,8 +423,12 @@ auth.post('/refresh', async (c) => {
 
 auth.post('/logout', async (c) => {
   const authHeader = c.req.header('Authorization');
-  if (authHeader && authHeader.startsWith('Bearer ')) {
-    const token = authHeader.split(' ')[1];
+  const accessCookie = getCookie(c, 'accessToken');
+  const accessTokenToRevoke =
+    (authHeader && authHeader.startsWith('Bearer ') ? authHeader.split(' ')[1] : undefined) ||
+    accessCookie;
+  if (accessTokenToRevoke) {
+    const token = accessTokenToRevoke;
     try {
       const decoded = decode(token);
       // Extract jti from payload for blacklist by jti_token
@@ -357,6 +450,23 @@ auth.post('/logout', async (c) => {
       console.warn('Failed to decode token for logout:', e);
     }
   }
+  const refreshToken = getCookie(c, 'refreshToken');
+  if (refreshToken) {
+    try {
+      const verifiedRefresh = await verify(refreshToken, refreshSecretKey, 'HS256');
+      const refreshJti = typeof verifiedRefresh.jti === 'string' ? verifiedRefresh.jti.trim() : '';
+      const adminId = typeof verifiedRefresh.sub === 'string' ? verifiedRefresh.sub.trim() : '';
+      const refreshExp = typeof verifiedRefresh.exp === 'number'
+        ? verifiedRefresh.exp * 1000
+        : Date.now() + REFRESH_TOKEN_TTL_SEC * 1000;
+      if (refreshJti && adminId) {
+        await blacklistRefreshToken(db, refreshJti, adminId, refreshExp);
+      }
+    } catch (e) {
+      console.warn('Failed to verify refresh token during admin logout:', e);
+    }
+  }
+  deleteCookie(c, 'accessToken', { path: '/' })
   deleteCookie(c, 'refreshToken', { path: '/' })
   return c.json({ success: true, message: 'Logout successful' })
 })
@@ -399,12 +509,23 @@ auth.get('/totp/setup', async (c) => {
   }
 
   try {
+    const existing = await getAdminTotpData(db, payload.sub);
+    if (existing?.two_factor_enabled) {
+      return c.json(
+        {
+          success: false,
+          message: 'Two-factor authentication is already enabled. Disable 2FA first before setting up a new secret.',
+        },
+        409
+      );
+    }
+
     // Generate new secret and recovery codes
     const secret = generateSecret();
     const recoveryCodes = generateRecoveryCodes(8);
 
-    // Store in database (but don't enable 2FA yet)
-    await saveTotpSetup(db, payload.sub, secret, recoveryCodes);
+    // Store secret and hashed recovery codes in database (don't enable 2FA yet)
+    await saveTotpSetup(db, payload.sub, secret, hashRecoveryCodes(recoveryCodes));
 
     // Return URI for QR code generation and the secret as fallback
     const uri = totpUrl(secret, payload.email);
@@ -485,13 +606,12 @@ auth.post('/totp/disable', async (c) => {
 
     let valid = false;
 
-    // Try recovery code first (JSON array stored in DB)
+    // Try recovery code first (hashed JSON array stored in DB)
     if (recoveryCode && admin.recovery_codes.length > 0) {
-      try {
-        const codes: string[] = JSON.parse(admin.recovery_codes);
-        valid = codes.includes(recoveryCode.toUpperCase());
-      } catch {
-        // Invalid JSON format, ignore recovery code
+      const consumed = consumeRecoveryCode(admin.recovery_codes, recoveryCode);
+      if (consumed.valid) {
+        valid = true;
+        await updateRecoveryCodes(db, payload.sub, consumed.remainingCodes);
       }
     }
 
@@ -545,8 +665,8 @@ auth.post('/totp/recovery-codes', async (c) => {
     // Generate new recovery codes
     const newCodes = generateRecoveryCodes(8);
 
-    // Update in database
-    await updateRecoveryCodes(db, payload.sub, newCodes);
+    // Store hashed recovery codes in database
+    await updateRecoveryCodes(db, payload.sub, hashRecoveryCodes(newCodes));
 
     return c.json({ success: true, data: { recoveryCodes: newCodes } });
   } catch (error) {

@@ -55,7 +55,7 @@ export async function seedDefaults(db: AppDb): Promise<void> {
       await insertSetting.run("denda", "0.5");
       await insertSetting.run("viewReports", "false");
       await insertSetting.run("selfRegister", "true");
-      await insertSetting.run("ssoAutoRegister", "true");
+      await insertSetting.run("ssoAutoRegister", "false");
     }
   } else {
     // Production: log warning if no admins exist (requires manual bootstrap)

@@ -86,17 +86,17 @@ describe("Loan Multi-Attachments & Supplemental Documents API (Issue #319)", () 
           purpose: "Renovasi Rumah & Biaya Pendidikan",
           attachments: [
             {
-              url: "/uploads/loans/doc1_kuitansi.pdf",
+              url: `/uploads/loans/1700000000000_${testMemberId1}_a1b2c3d1_kuitansi.pdf`,
               name: "kuitansi.pdf",
               size: 204800,
             },
             {
-              url: "/uploads/loans/doc2_foto_atap.jpg",
+              url: `/uploads/loans/1700000000000_${testMemberId1}_a1b2c3d2_foto_atap.jpg`,
               name: "foto_atap.jpg",
               size: 512000,
             },
             {
-              url: "/uploads/loans/doc3_slik.pdf",
+              url: `/uploads/loans/1700000000000_${testMemberId1}_a1b2c3d3_slik.pdf`,
               name: "slik.pdf",
               size: 1048576,
             },
@@ -127,7 +127,7 @@ describe("Loan Multi-Attachments & Supplemental Documents API (Issue #319)", () 
     const dbLoan = await db
       .query('SELECT "attachmentUrl", "attachmentName" FROM loans WHERE id = ?')
       .get<any>(body.data.id);
-    expect(dbLoan.attachmentUrl).toBe("/uploads/loans/doc1_kuitansi.pdf");
+    expect(dbLoan.attachmentUrl).toBe(`/uploads/loans/1700000000000_${testMemberId1}_a1b2c3d1_kuitansi.pdf`);
     expect(dbLoan.attachmentName).toBe("kuitansi.pdf");
   });
 
@@ -144,12 +144,12 @@ describe("Loan Multi-Attachments & Supplemental Documents API (Issue #319)", () 
           tenor: 6,
           purpose: "Pembelian Elektronik",
           attachments: [
-            { url: "/uploads/loans/1.pdf", name: "1.pdf" },
-            { url: "/uploads/loans/2.pdf", name: "2.pdf" },
-            { url: "/uploads/loans/3.pdf", name: "3.pdf" },
-            { url: "/uploads/loans/4.pdf", name: "4.pdf" },
-            { url: "/uploads/loans/5.pdf", name: "5.pdf" },
-            { url: "/uploads/loans/6.pdf", name: "6.pdf" },
+            { url: `/uploads/loans/1700000000000_${testMemberId2}_a1b2c301_1.pdf`, name: "1.pdf" },
+            { url: `/uploads/loans/1700000000000_${testMemberId2}_a1b2c302_2.pdf`, name: "2.pdf" },
+            { url: `/uploads/loans/1700000000000_${testMemberId2}_a1b2c303_3.pdf`, name: "3.pdf" },
+            { url: `/uploads/loans/1700000000000_${testMemberId2}_a1b2c304_4.pdf`, name: "4.pdf" },
+            { url: `/uploads/loans/1700000000000_${testMemberId2}_a1b2c305_5.pdf`, name: "5.pdf" },
+            { url: `/uploads/loans/1700000000000_${testMemberId2}_a1b2c306_6.pdf`, name: "6.pdf" },
           ],
         }),
       })
@@ -190,7 +190,7 @@ describe("Loan Multi-Attachments & Supplemental Documents API (Issue #319)", () 
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
-          url: "/uploads/loans/doc_susulan_slip_gaji.pdf",
+          url: `/uploads/loans/1700000000000_${testMemberId1}_a1b2c3d4_slip_gaji.pdf`,
           name: "slip_gaji_tambahan.pdf",
           size: 300000,
         }),
@@ -222,7 +222,7 @@ describe("Loan Multi-Attachments & Supplemental Documents API (Issue #319)", () 
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
-          url: "/uploads/loans/doc_attacker.pdf",
+          url: `/uploads/loans/1700000000000_${testMemberId2}_a1b2c3d5_attacker.pdf`,
           name: "attacker.pdf",
         }),
       })
@@ -297,7 +297,7 @@ describe("Loan Multi-Attachments & Supplemental Documents API (Issue #319)", () 
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
-          url: "/uploads/loans/late_doc.pdf",
+          url: `/uploads/loans/1700000000000_${testMemberId1}_a1b2c3d6_late_doc.pdf`,
           name: "late_doc.pdf",
         }),
       })

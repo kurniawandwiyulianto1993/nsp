@@ -15,7 +15,7 @@ import { useDemoMode } from '../../../contexts/DemoModeContextDef';
 import { maskName, maskAccountNumber } from '../../../utils/privacyMask';
 import { Grid } from '@astryxdesign/core/Grid';
 import { DepositConfirmModal } from './DepositConfirmModal';
-import { portalApi } from '../services/portalApi';
+import { portalApi, getPortalToken } from '../services/portalApi';
 import type { MemberProfile, SavingsTransaction, SavingsWithdrawal, SavingsDeposit } from '../types';
 
 interface SavingsTabProps {
@@ -44,7 +44,7 @@ export const SavingsTab: React.FC<SavingsTabProps> = ({
   const [isCanceling, setIsCanceling] = useState(false);
 
   const effectiveToken =
-    portalToken || (typeof localStorage !== 'undefined' ? localStorage.getItem('memberToken') : null);
+    portalToken || getPortalToken();
 
   const handleConfirmCancel = async () => {
     if (!cancelingDeposit || !effectiveToken) return;

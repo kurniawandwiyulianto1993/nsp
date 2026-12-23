@@ -13,6 +13,7 @@ import {
   deleteLetter,
 } from '../services/letterService';
 import { z } from 'zod';
+import { parseSafeUploadUrl } from '../lib/uploadPathValidation';
 
 const letters = new Hono();
 
@@ -64,7 +65,13 @@ const createLetterSchema = z.object({
   subject: z.string().min(1, 'Perihal surat wajib diisi'),
   description: z.string().optional().nullable(),
   amount: z.number().optional().nullable(),
-  attachmentUrl: z.string().optional().nullable(),
+  attachmentUrl: z
+    .string()
+    .optional()
+    .nullable()
+    .refine((v) => !v || !v.trim() || parseSafeUploadUrl(v, ['loans', 'savings', 'documents']) !== null, {
+      message: 'URL lampiran tidak valid. Gunakan file yang diunggah melalui sistem.',
+    }),
   attachmentName: z.string().optional().nullable(),
   manualLetterNumber: z.string().optional().nullable(),
 });
@@ -118,6 +125,9 @@ letters.put('/:id', requirePermission('approve:loans'), async (c) => {
   const description = body.description !== undefined ? (body.description ? String(body.description).trim() : null) : existing.description;
   const amount = body.amount !== undefined ? (body.amount ? Number(body.amount) : null) : existing.amount;
   const attachmentUrl = body.attachmentUrl !== undefined ? body.attachmentUrl : existing.attachment_url;
+  if (typeof attachmentUrl === 'string' && attachmentUrl.trim() && !parseSafeUploadUrl(attachmentUrl, ['loans', 'savings', 'documents'])) {
+    return c.json({ success: false, message: 'URL lampiran tidak valid. Gunakan file yang diunggah melalui sistem.' }, 400);
+  }
   const attachmentName = body.attachmentName !== undefined ? body.attachmentName : existing.attachment_name;
   const status = body.status ? String(body.status).trim() : existing.status;
 

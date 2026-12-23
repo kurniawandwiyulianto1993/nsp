@@ -8,7 +8,7 @@ import { Table, proportional, pixel } from '@astryxdesign/core/Table';
 import type { TableColumn } from '@astryxdesign/core/Table';
 import { StatusBadge } from '../../../components/common/StatusBadge';
 import { getAuthenticatedFileUrl } from '../../../utils/fileUrl';
-import { portalApi } from '../services/portalApi';
+import { portalApi, getPortalToken } from '../services/portalApi';
 import type { LegalDocumentRow } from '@shared/types';
 
 interface DocumentsTabProps {
@@ -35,7 +35,7 @@ export const DocumentsTab: React.FC<DocumentsTabProps> = ({ portalToken }) => {
       try {
         const token =
           portalToken ||
-          (typeof localStorage !== 'undefined' ? localStorage.getItem('memberToken') : null);
+          getPortalToken();
         const query = categoryFilter === 'all' ? '' : `?category=${categoryFilter}`;
         const res = await portalApi.get<LegalDocumentRow[]>(`/api/v1/portal/documents${query}`, {
           token,

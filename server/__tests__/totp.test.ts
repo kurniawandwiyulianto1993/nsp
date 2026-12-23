@@ -124,6 +124,12 @@ describe("TOTP 2FA Feature", () => {
 
   describe("Login Flow", () => {
     beforeEach(async () => {
+      await db.run(
+        "UPDATE admins SET two_factor_enabled = FALSE, totp_secret = NULL, recovery_codes = '[]' WHERE id = ?",
+        [adminId]
+      );
+    });
+    beforeEach(async () => {
       await db.run("DELETE FROM rate_limits");
     });
 
@@ -302,6 +308,12 @@ describe("TOTP 2FA Feature", () => {
   // ===========================================================================
 
   describe("TOTP Setup & Verification", () => {
+    beforeEach(async () => {
+      await db.run(
+        "UPDATE admins SET two_factor_enabled = FALSE, totp_secret = NULL, recovery_codes = '[]' WHERE id = ?",
+        [adminId]
+      );
+    });
     test("GET /api/v1/auth/totp/setup returns URI and secret", async () => {
       const res = await server.fetch(
         new Request("http://localhost/api/v1/auth/totp/setup", {
@@ -418,6 +430,12 @@ describe("TOTP 2FA Feature", () => {
   // ===========================================================================
 
   describe("TOTP Disable", () => {
+    beforeEach(async () => {
+      await db.run(
+        "UPDATE admins SET two_factor_enabled = FALSE, totp_secret = NULL, recovery_codes = '[]' WHERE id = ?",
+        [adminId]
+      );
+    });
     test("POST /api/v1/auth/totp/disable works with valid recovery code", async () => {
 
       // Setup and enable 2FA for admin
@@ -602,6 +620,12 @@ describe("TOTP 2FA Feature", () => {
   // ===========================================================================
 
   describe("Recovery Codes", () => {
+    beforeEach(async () => {
+      await db.run(
+        "UPDATE admins SET two_factor_enabled = FALSE, totp_secret = NULL, recovery_codes = '[]' WHERE id = ?",
+        [adminId]
+      );
+    });
     test("POST /api/v1/auth/totp/recovery-codes regenerates codes with valid token", async () => {
 
       // Setup and enable 2FA for admin

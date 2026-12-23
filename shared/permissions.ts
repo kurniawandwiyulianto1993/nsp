@@ -1,6 +1,6 @@
 export type Permission =
   | 'read:stats'
-  | 'read:members' | 'create:members' | 'update:members' | 'delete:members' | 'update:savings'
+  | 'read:members' | 'create:members' | 'update:members' | 'delete:members' | 'update:savings' | 'impersonate:members'
   | 'read:loans' | 'create:loans' | 'approve:loans' | 'delete:loans' | 'create:payments'
   | 'read:cashflow'
   | 'read:expenses' | 'create:expenses' | 'update:expenses' | 'delete:expenses'
@@ -23,7 +23,7 @@ export const ROLE_PERMISSIONS: Record<string, Permission[]> = {
   ],
   admin: [
     'read:stats',
-    'read:members', 'create:members', 'update:members', 'update:savings',
+    'read:members', 'create:members', 'update:members', 'update:savings', 'impersonate:members',
     'read:loans', 'create:loans', 'approve:loans', 'create:payments',
     'read:cashflow',
     'read:expenses', 'create:expenses', 'update:expenses',
@@ -36,7 +36,7 @@ export const ROLE_PERMISSIONS: Record<string, Permission[]> = {
   ],
   superadmin: [
     'read:stats',
-    'read:members', 'create:members', 'update:members', 'delete:members', 'update:savings',
+    'read:members', 'create:members', 'update:members', 'delete:members', 'update:savings', 'impersonate:members',
     'read:loans', 'create:loans', 'approve:loans', 'delete:loans', 'create:payments',
     'read:cashflow',
     'read:expenses', 'create:expenses', 'update:expenses', 'delete:expenses',

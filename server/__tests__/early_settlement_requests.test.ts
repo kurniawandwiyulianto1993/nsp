@@ -111,7 +111,7 @@ describe("Self-Service Early Settlement Requests (#345)", () => {
         senderBank: "BCA",
         senderAccount: "1234567890",
         senderName: `Member ESR ${testSuffix}`,
-        proofUrl: "/uploads/savings/proof-esr.png",
+        proofUrl: `/uploads/savings/1700000000000_${memberId}_a1b2c3d4_proof-esr.png`,
         proofName: "proof-esr.png",
         notes: "Pelunasan lebih awal",
       }),
@@ -205,7 +205,7 @@ describe("Self-Service Early Settlement Requests (#345)", () => {
       },
       body: JSON.stringify({
         transferDate: "2026-11-05",
-        proofUrl: "/uploads/savings/proof-esr-2.png",
+        proofUrl: `/uploads/savings/1700000000000_${memberId}_b2c3d4e5_proof-esr-2.png`,
         proofName: "proof-esr-2.png",
       }),
     });

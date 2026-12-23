@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { app } from '../index';
 import { secretKey } from '../middleware';
 
+const NativeRequest = (globalThis as any).NativeRequest || Request;
 const FEEDBACKS_DIR = join(process.cwd(), 'uploads', 'feedbacks');
 const TEST_FILENAME = `test-feedback-${Date.now()}.png`;
 const TEST_FILE_PATH = join(FEEDBACKS_DIR, TEST_FILENAME);
@@ -36,16 +37,23 @@ describe('Protected Feedback Uploads (#380)', () => {
     expect(res.status).toBe(403);
   });
 
-  it('allows authenticated admin requests via ?token= query parameter', async () => {
+  it('rejects ?token= query parameter and allows authenticated admin requests via HttpOnly accessToken cookie', async () => {
     const adminToken = await sign(
       { sub: 'admin-1', role: 'admin', exp: Math.floor(Date.now() / 1000) + 300 },
       secretKey
     );
 
-    const res = await app.request(
+    const queryRes = await app.request(
       `/uploads/feedbacks/${TEST_FILENAME}?token=${encodeURIComponent(adminToken)}`
     );
-    expect(res.status).toBe(200);
-    expect(res.headers.get('X-Content-Type-Options')).toBe('nosniff');
+    expect(queryRes.status).toBe(401);
+
+    const cookieRes = await app.fetch(
+      new NativeRequest(`http://localhost/uploads/feedbacks/${TEST_FILENAME}`, {
+        headers: { Cookie: `accessToken=${adminToken}` },
+      })
+    );
+    expect(cookieRes.status).toBe(200);
+    expect(cookieRes.headers.get('X-Content-Type-Options')).toBe('nosniff');
   });
 });

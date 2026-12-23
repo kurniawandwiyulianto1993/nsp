@@ -5,11 +5,11 @@ import { setCookie, deleteCookie, getCookie } from 'hono/cookie';
 import db from '../db';
 import type { MemberRow } from '../db/entities';
 import { loginSchema } from '../schemas';
-import { secretKey, checkRateLimit, isKeyRateLimited, clearRateLimit } from '../middleware';
+import { secretKey, refreshSecretKey, checkRateLimit, isKeyRateLimited, clearRateLimit } from '../middleware';
 import { getClientIp } from '../lib/audit';
 import { verifyGoogleToken } from '../google-auth';
 import { findMemberByEmailOrId, findMemberById } from '../services/memberService';
-import { blacklistAccessToken, blacklistRefreshToken } from '../services/authService';
+import { blacklistAccessToken, blacklistRefreshToken, checkRefreshTokenRevoked } from '../services/authService';
 import {
   accessTokenExpUnix,
   refreshTokenExpUnix,
@@ -28,6 +28,7 @@ async function issueMemberSession(c: Context, member: MemberRow) {
     email: member.email,
     role: 'member' as const,
     name: member.name,
+    typ: 'access' as const,
     exp: accessTokenExpUnix(),
     jti: accessJti,
   };
@@ -38,10 +39,19 @@ async function issueMemberSession(c: Context, member: MemberRow) {
     sub: member.id,
     email: member.email,
     role: 'member' as const,
+    typ: 'refresh' as const,
     exp: refreshTokenExpUnix(),
     jti: refreshJti,
   };
-  const refreshToken = await sign(refreshPayload, secretKey);
+  const refreshToken = await sign(refreshPayload, refreshSecretKey);
+
+  setCookie(c, 'memberAccessToken', accessToken, {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === 'production',
+    sameSite: 'Strict',
+    maxAge: ACCESS_TOKEN_TTL_SEC,
+    path: '/',
+  });
 
   setCookie(c, 'memberRefreshToken', refreshToken, {
     httpOnly: true,
@@ -71,6 +81,7 @@ async function issueEmployeeSession(c: Context, employee: { id: string; email: s
     role: 'member' as const,
     name: employee.name,
     employeeId: employee.id,
+    typ: 'access' as const,
     exp: accessTokenExpUnix(),
     jti: accessJti,
   };
@@ -82,10 +93,19 @@ async function issueEmployeeSession(c: Context, employee: { id: string; email: s
     email: employee.email,
     role: 'member' as const,
     employeeId: employee.id,
+    typ: 'refresh' as const,
     exp: refreshTokenExpUnix(),
     jti: refreshJti,
   };
-  const refreshToken = await sign(refreshPayload, secretKey);
+  const refreshToken = await sign(refreshPayload, refreshSecretKey);
+
+  setCookie(c, 'memberAccessToken', accessToken, {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === 'production',
+    sameSite: 'Strict',
+    maxAge: ACCESS_TOKEN_TTL_SEC,
+    path: '/',
+  });
 
   setCookie(c, 'memberRefreshToken', refreshToken, {
     httpOnly: true,
@@ -123,7 +143,7 @@ memberAuth.post('/login', async (c) => {
 
     const { email, password } = parsed.data;
     const normalizedEmail = email.toLowerCase().trim();
-    const emailKey = `login:failed:email:${normalizedEmail}`;
+    const emailKey = `member-login:failed:email:${normalizedEmail}`;
 
     if (await isKeyRateLimited(emailKey, 5)) {
       return c.json({
@@ -263,17 +283,31 @@ memberAuth.post('/refresh', async (c) => {
   }
 
   try {
-    const decodedRefresh = await verify(refreshToken, secretKey, 'HS256');
-    const memberId = decodedRefresh.sub as string;
+    const decodedRefresh = await verify(refreshToken, refreshSecretKey, 'HS256');
+    const memberId = typeof decodedRefresh.sub === 'string' ? decodedRefresh.sub.trim() : '';
+    const oldRefreshJti = typeof decodedRefresh.jti === 'string' ? decodedRefresh.jti.trim() : '';
 
-    if (decodedRefresh.role !== 'member') {
-      return c.json({ success: false, message: 'Invalid refresh token role' }, 401);
+    if (decodedRefresh.role !== 'member' || decodedRefresh.typ !== 'refresh' || !memberId || !oldRefreshJti) {
+      return c.json({ success: false, message: 'Invalid refresh token' }, 401);
+    }
+
+    const isRevoked = await checkRefreshTokenRevoked(db, oldRefreshJti);
+    if (isRevoked) {
+      deleteCookie(c, 'memberRefreshToken', { path: '/' });
+      return c.json({ success: false, message: 'Sesi tidak valid. Silakan login kembali.' }, 401);
     }
 
     const member = await findMemberById(db, memberId);
     if (!member || member.status !== 'Aktif') {
+      deleteCookie(c, 'memberRefreshToken', { path: '/' });
       return c.json({ success: false, message: 'User no longer valid' }, 401);
     }
+
+    // Blacklist old refresh token immediately (rotation) before issuing new tokens
+    const oldRefreshExp = typeof decodedRefresh.exp === 'number'
+      ? decodedRefresh.exp * 1000
+      : Date.now() + REFRESH_TOKEN_TTL_SEC * 1000;
+    await blacklistRefreshToken(db, oldRefreshJti, member.id, oldRefreshExp);
 
     const newAccessJti = crypto.randomUUID();
     const newRefreshJti = crypto.randomUUID();
@@ -283,6 +317,7 @@ memberAuth.post('/refresh', async (c) => {
       email: member.email,
       role: 'member',
       name: member.name,
+      typ: 'access',
       exp: accessTokenExpUnix(),
       jti: newAccessJti,
     };
@@ -292,16 +327,19 @@ memberAuth.post('/refresh', async (c) => {
       sub: member.id,
       email: member.email,
       role: 'member',
+      typ: 'refresh',
       exp: refreshTokenExpUnix(),
       jti: newRefreshJti,
     };
-    const newRefreshToken = await sign(refreshPayload, secretKey);
+    const newRefreshToken = await sign(refreshPayload, refreshSecretKey);
 
-    // Invalidate old refresh token if it had a jti
-    const oldRefreshJti = decodedRefresh?.jti as string | undefined;
-    if (oldRefreshJti) {
-      await blacklistRefreshToken(db, oldRefreshJti, member.id, Date.now() + REFRESH_TOKEN_TTL_SEC * 1000);
-    }
+    setCookie(c, 'memberAccessToken', newAccessToken, {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: 'Strict',
+      maxAge: ACCESS_TOKEN_TTL_SEC,
+      path: '/'
+    });
 
     setCookie(c, 'memberRefreshToken', newRefreshToken, {
       httpOnly: true,
@@ -319,8 +357,12 @@ memberAuth.post('/refresh', async (c) => {
 
 memberAuth.post('/logout', async (c) => {
   const authHeader = c.req.header('Authorization');
-  if (authHeader && authHeader.startsWith('Bearer ')) {
-    const token = authHeader.split(' ')[1];
+  const memberAccessCookie = getCookie(c, 'memberAccessToken');
+  const tokenToRevoke =
+    (authHeader && authHeader.startsWith('Bearer ') ? authHeader.split(' ')[1] : undefined) ||
+    memberAccessCookie;
+  if (tokenToRevoke) {
+    const token = tokenToRevoke;
     try {
       const decoded = decode(token);
       const jti = decoded?.payload?.jti as string | undefined;
@@ -339,21 +381,21 @@ memberAuth.post('/logout', async (c) => {
   const refreshToken = getCookie(c, 'memberRefreshToken');
   if (refreshToken) {
     try {
-      const decodedRefresh = decode(refreshToken);
-      const refreshJti = decodedRefresh?.payload?.jti as string | undefined;
-      const sub = (decodedRefresh?.payload?.sub || 'member') as string;
-      let exp = Date.now() + REFRESH_TOKEN_TTL_SEC * 1000;
-      if (decodedRefresh?.payload?.exp) {
-        exp = (decodedRefresh.payload.exp as number) * 1000;
-      }
-      if (refreshJti) {
+      const verifiedRefresh = await verify(refreshToken, refreshSecretKey, 'HS256');
+      const refreshJti = typeof verifiedRefresh.jti === 'string' ? verifiedRefresh.jti.trim() : '';
+      const sub = typeof verifiedRefresh.sub === 'string' ? verifiedRefresh.sub.trim() : '';
+      const exp = typeof verifiedRefresh.exp === 'number'
+        ? verifiedRefresh.exp * 1000
+        : Date.now() + REFRESH_TOKEN_TTL_SEC * 1000;
+      if (refreshJti && sub) {
         await blacklistRefreshToken(db, refreshJti, sub, exp);
       }
     } catch (e) {
-      console.warn('Failed to decode member refresh token for logout:', e);
+      console.warn('Failed to verify member refresh token for logout:', e);
     }
   }
 
+  deleteCookie(c, 'memberAccessToken', { path: '/' });
   deleteCookie(c, 'memberRefreshToken', { path: '/' });
   return c.json({ success: true, message: 'Logout successful' });
 });

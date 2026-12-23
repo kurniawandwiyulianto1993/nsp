@@ -139,12 +139,20 @@ describe("Security Hardening (Issue #303)", () => {
       expect(res.headers.get("X-Content-Type-Options")).toBe("nosniff");
     });
 
-    test("GET /uploads/loans/:filename with owner token via query param ?token= returns 200 OK", async () => {
-      const res = await server.fetch(
+    test("GET /uploads/loans/:filename rejects ?token= query param and accepts HttpOnly memberAccessToken cookie", async () => {
+      const NativeRequest = (globalThis as any).NativeRequest || Request;
+      const queryRes = await server.fetch(
         new Request(`http://localhost/uploads/loans/${loanFileName}?token=${encodeURIComponent(memberAToken)}`)
       );
-      expect(res.status).toBe(200);
-      expect(res.headers.get("Content-Type")).toBe("application/pdf");
+      expect(queryRes.status).toBe(401);
+
+      const cookieRes = await server.fetch(
+        new NativeRequest(`http://localhost/uploads/loans/${loanFileName}`, {
+          headers: { Cookie: `memberAccessToken=${memberAToken}` },
+        })
+      );
+      expect(cookieRes.status).toBe(200);
+      expect(cookieRes.headers.get("Content-Type")).toBe("application/pdf");
     });
 
     test("GET /uploads/loans/:filename with admin token returns 200 OK", async () => {

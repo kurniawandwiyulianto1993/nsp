@@ -2,6 +2,8 @@ import { useState, useEffect, useCallback, type ReactNode } from 'react'
 import { api, rpc } from '../services/api'
 import { hasPermission as verifyPermission, type Permission } from '@shared/permissions'
 import { AuthContext, type AuthContextType } from './AuthContextDef'
+import { getAdminToken, setAdminToken, clearAdminToken } from '../lib/tokenStore'
+import { apiUrl } from '../config'
 
 export type { AuthContextType }
 
@@ -11,21 +13,54 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [role, setRole] = useState('viewer')
 
   useEffect(() => {
-    const token = localStorage.getItem('token')
-    if (token) {
+    const existingToken = getAdminToken()
+    if (existingToken) {
       api.get('/api/auth/verify')
         .then(() => {
           setIsAuthenticated(true)
-          setRole(localStorage.getItem('role') || 'viewer')
+          setRole((typeof localStorage !== 'undefined' && localStorage.getItem('role')) || 'viewer')
         })
         .catch(() => {
-          localStorage.removeItem('token')
-          localStorage.removeItem('role')
+          clearAdminToken()
+          if (typeof localStorage !== 'undefined') {
+            localStorage.removeItem('role')
+          }
         })
         .finally(() => setIsChecking(false))
-    } else {
-      setIsChecking(false)
+      return
     }
+
+    // Hydrate in-memory access token from HttpOnly refreshToken cookie on page reload
+    fetch(apiUrl('/api/auth/refresh'), {
+      method: 'POST',
+      credentials: 'include',
+    })
+      .then(async (res) => {
+        if (!res.ok) return
+        const json = await res.json()
+        const newToken = json?.data?.token || json?.token
+        if (json?.success && typeof newToken === 'string' && newToken) {
+          setAdminToken(newToken)
+          let hydratedRole = (typeof localStorage !== 'undefined' && localStorage.getItem('role')) || 'viewer'
+          try {
+            const payloadPart = newToken.split('.')[1]
+            if (payloadPart) {
+              const decoded = JSON.parse(atob(payloadPart.replace(/-/g, '+').replace(/_/g, '/')))
+              if (typeof decoded?.role === 'string' && decoded.role) {
+                hydratedRole = decoded.role
+              }
+            }
+          } catch {
+            // fallback to stored role
+          }
+          setRole(hydratedRole)
+          setIsAuthenticated(true)
+        }
+      })
+      .catch(() => {
+        clearAdminToken()
+      })
+      .finally(() => setIsChecking(false))
   }, [])
 
   const login = useCallback(async (email: string, password: string) => {
@@ -35,8 +70,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       throw new Error(json.message || 'Login gagal')
     }
     const data = json.data
-    localStorage.setItem('token', data.token)
-    localStorage.setItem('role', data.role)
+    setAdminToken(data.token)
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem('role', data.role)
+    }
     setRole(data.role)
   }, [])
 
@@ -47,8 +84,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       throw new Error(json.message || 'Login Google gagal')
     }
     const data = json.data
-    localStorage.setItem('token', data.token)
-    localStorage.setItem('role', data.role)
+    setAdminToken(data.token)
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem('role', data.role)
+    }
     setRole(data.role)
   }, [])
 
@@ -62,8 +101,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } catch {
       // ignore
     }
-    localStorage.removeItem('token')
-    localStorage.removeItem('role')
+    clearAdminToken()
+    if (typeof localStorage !== 'undefined') {
+      localStorage.removeItem('role')
+    }
     setIsAuthenticated(false)
     setRole('viewer')
     // Always land on admin login after logout (not member portal)

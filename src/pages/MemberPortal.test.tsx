@@ -1,3 +1,4 @@
+import { setMemberToken, clearMemberToken } from "../lib/tokenStore";
 import { expect, test, describe, beforeEach, afterEach, spyOn } from "bun:test";
 import { render, cleanup, screen, fireEvent, act } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
@@ -8,12 +9,14 @@ import { DemoModeProvider } from "../contexts/DemoModeContext";
 describe("MemberPortal", () => {
   beforeEach(() => {
     localStorage.clear();
+    clearMemberToken();
     sessionStorage.clear();
   });
 
   afterEach(() => {
     cleanup();
     localStorage.clear();
+    clearMemberToken();
     sessionStorage.clear();
   });
 
@@ -35,7 +38,7 @@ describe("MemberPortal", () => {
   });
 
   test("renders portal layout and tabs when memberToken exists", async () => {
-    localStorage.setItem("memberToken", "fake-member-token");
+    setMemberToken("fake-member-token");
 
     const fetchSpy = (spyOn(globalThis, "fetch") as any).mockImplementation((url: any) => {
       const urlStr = String(url);
@@ -100,7 +103,7 @@ describe("MemberPortal", () => {
   });
 
   test("renders non-member EWA portal view when isCoopMember is false", async () => {
-    localStorage.setItem("memberToken", "fake-employee-token");
+    setMemberToken("fake-employee-token");
 
     const fetchSpy = (spyOn(globalThis, "fetch") as any).mockImplementation((url: any) => {
       const urlStr = String(url);

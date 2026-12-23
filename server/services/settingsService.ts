@@ -9,14 +9,40 @@ export async function getPublicBranding(database: Db): Promise<{ koperasiName: s
   };
 }
 
-export async function getAllSettings(database: Db): Promise<Record<string, string>> {
+export const SENSITIVE_SETTINGS_KEYS = new Set(['waWebhookToken']);
+export const REDACTED_SETTING_VALUE = '[REDACTED]';
+
+export function redactSensitiveSettings(map: Record<string, string>): Record<string, string> {
+  const sanitized: Record<string, string> = {};
+  for (const [key, value] of Object.entries(map)) {
+    if (SENSITIVE_SETTINGS_KEYS.has(key)) {
+      sanitized[key] = value ? REDACTED_SETTING_VALUE : '';
+    } else {
+      sanitized[key] = value;
+    }
+  }
+  return sanitized;
+}
+
+export async function getAllSettings(
+  database: Db,
+  options: { canManageSecrets?: boolean } = {}
+): Promise<Record<string, string>> {
   const settingsArray = (await database.query("SELECT * FROM settings").all()) as {
     key: string;
     value: string;
   }[];
 
   const settingsObj: Record<string, string> = {};
+  let hasWaWebhookToken = false;
   for (const s of settingsArray) {
+    if (SENSITIVE_SETTINGS_KEYS.has(s.key)) {
+      if (s.key === 'waWebhookToken' && s.value.trim().length > 0) {
+        hasWaWebhookToken = true;
+      }
+      // Never expose raw secret tokens in GET /settings responses
+      continue;
+    }
     settingsObj[s.key] = s.value;
   }
 
@@ -27,11 +53,15 @@ export async function getAllSettings(database: Db): Promise<Record<string, strin
   if (!settingsObj.waWebhookUrl && process.env.WA_WEBHOOK_URL) {
     settingsObj.waWebhookUrl = process.env.WA_WEBHOOK_URL;
   }
-  if (!settingsObj.waWebhookToken && process.env.WA_WEBHOOK_TOKEN) {
-    settingsObj.waWebhookToken = process.env.WA_WEBHOOK_TOKEN;
+  if (!hasWaWebhookToken && process.env.WA_WEBHOOK_TOKEN?.trim()) {
+    hasWaWebhookToken = true;
   }
   if (!settingsObj.waNotificationTarget && process.env.WA_NOTIFICATION_TARGET) {
     settingsObj.waNotificationTarget = process.env.WA_NOTIFICATION_TARGET;
+  }
+
+  if (options.canManageSecrets) {
+    settingsObj.waWebhookTokenConfigured = hasWaWebhookToken ? 'true' : 'false';
   }
 
   return settingsObj;
@@ -59,10 +89,21 @@ export async function updateAllSettings(
   await database.transaction(async () => {
     for (const [key, value] of Object.entries(data)) {
       const valStr = String(value);
+      // Preserve existing secret token when UI submits empty or redacted placeholder
+      if (
+        SENSITIVE_SETTINGS_KEYS.has(key) &&
+        (valStr.trim() === '' || valStr === REDACTED_SETTING_VALUE) &&
+        beforeMap[key]
+      ) {
+        continue;
+      }
       afterMap[key] = valStr;
       await upsert.run(key, valStr);
     }
   })();
 
-  return { beforeMap, afterMap };
+  return {
+    beforeMap: redactSensitiveSettings(beforeMap),
+    afterMap: redactSensitiveSettings(afterMap),
+  };
 }
