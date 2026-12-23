@@ -17,6 +17,7 @@ import type {
 import type { EwaFeeTier } from '@shared/types';
 import { readPortalToken, PREVIEW_TOKEN_KEY } from './usePortalAuth';
 import { portalApi } from '../services/portalApi';
+import { clearMemberToken } from '../../../lib/tokenStore';
 
 export function useMemberPortalData(
   memberToken: string | null,
@@ -206,7 +207,7 @@ export function useMemberPortalData(
         if (sessionStorage.getItem(PREVIEW_TOKEN_KEY)) {
           clearPreviewSession();
         } else {
-          localStorage.removeItem('memberToken');
+          clearMemberToken();
         }
         setMemberToken(null);
       }

@@ -11,7 +11,8 @@ export interface PortalRequestOptions extends RequestInit {
   skipAuth?: boolean;
 }
 
-const MEMBER_TOKEN_KEY = 'memberToken';
+import { getMemberToken, clearMemberToken } from '../../../lib/tokenStore';
+
 const PREVIEW_TOKEN_KEY = 'memberPreviewToken';
 
 let unauthorizedHandler: (() => void) | null = null;
@@ -30,15 +31,15 @@ export function getPortalToken(explicitToken?: string | null): string | null {
   if (explicitToken !== undefined) return explicitToken;
   if (typeof window === 'undefined') return null;
   return (
-    localStorage.getItem(MEMBER_TOKEN_KEY) ||
+    getMemberToken() ||
     sessionStorage.getItem(PREVIEW_TOKEN_KEY) ||
     null
   );
 }
 
 function clearPortalSessionTokens(): void {
+  clearMemberToken();
   if (typeof window === 'undefined') return;
-  localStorage.removeItem(MEMBER_TOKEN_KEY);
   sessionStorage.removeItem(PREVIEW_TOKEN_KEY);
 }
 
@@ -57,6 +58,7 @@ async function request<T = unknown>(
   }
 
   const res = await fetch(path, {
+    credentials: 'include',
     ...init,
     headers,
   });

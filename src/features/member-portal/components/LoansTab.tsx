@@ -1,3 +1,4 @@
+import { getPortalToken } from '../services/portalApi';
 import React, { useMemo, useState } from 'react';
 import { VStack, HStack } from '@astryxdesign/core/Stack';
 import { Heading, Text } from '@astryxdesign/core/Text';
@@ -322,7 +323,7 @@ export const LoansTab: React.FC<LoansTabProps> = ({
         isOpen={attachmentsModalLoan !== null}
         onClose={() => setAttachmentsModalLoan(null)}
         loan={attachmentsModalLoan}
-        portalToken={portalToken || (typeof localStorage !== 'undefined' ? localStorage.getItem('portal_token') : null)}
+        portalToken={portalToken || getPortalToken()}
         onUpdate={onReloadLoans}
       />
     </VStack>

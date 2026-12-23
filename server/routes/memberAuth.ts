@@ -45,6 +45,14 @@ async function issueMemberSession(c: Context, member: MemberRow) {
   };
   const refreshToken = await sign(refreshPayload, refreshSecretKey);
 
+  setCookie(c, 'memberAccessToken', accessToken, {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === 'production',
+    sameSite: 'Strict',
+    maxAge: ACCESS_TOKEN_TTL_SEC,
+    path: '/',
+  });
+
   setCookie(c, 'memberRefreshToken', refreshToken, {
     httpOnly: true,
     secure: process.env.NODE_ENV === 'production',
@@ -91,6 +99,14 @@ async function issueEmployeeSession(c: Context, employee: { id: string; email: s
   };
   const refreshToken = await sign(refreshPayload, refreshSecretKey);
 
+  setCookie(c, 'memberAccessToken', accessToken, {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === 'production',
+    sameSite: 'Strict',
+    maxAge: ACCESS_TOKEN_TTL_SEC,
+    path: '/',
+  });
+
   setCookie(c, 'memberRefreshToken', refreshToken, {
     httpOnly: true,
     secure: process.env.NODE_ENV === 'production',
@@ -127,7 +143,7 @@ memberAuth.post('/login', async (c) => {
 
     const { email, password } = parsed.data;
     const normalizedEmail = email.toLowerCase().trim();
-    const emailKey = `login:failed:email:${normalizedEmail}`;
+    const emailKey = `member-login:failed:email:${normalizedEmail}`;
 
     if (await isKeyRateLimited(emailKey, 5)) {
       return c.json({
@@ -317,6 +333,14 @@ memberAuth.post('/refresh', async (c) => {
     };
     const newRefreshToken = await sign(refreshPayload, refreshSecretKey);
 
+    setCookie(c, 'memberAccessToken', newAccessToken, {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: 'Strict',
+      maxAge: ACCESS_TOKEN_TTL_SEC,
+      path: '/'
+    });
+
     setCookie(c, 'memberRefreshToken', newRefreshToken, {
       httpOnly: true,
       secure: process.env.NODE_ENV === 'production',
@@ -333,8 +357,12 @@ memberAuth.post('/refresh', async (c) => {
 
 memberAuth.post('/logout', async (c) => {
   const authHeader = c.req.header('Authorization');
-  if (authHeader && authHeader.startsWith('Bearer ')) {
-    const token = authHeader.split(' ')[1];
+  const memberAccessCookie = getCookie(c, 'memberAccessToken');
+  const tokenToRevoke =
+    (authHeader && authHeader.startsWith('Bearer ') ? authHeader.split(' ')[1] : undefined) ||
+    memberAccessCookie;
+  if (tokenToRevoke) {
+    const token = tokenToRevoke;
     try {
       const decoded = decode(token);
       const jti = decoded?.payload?.jti as string | undefined;
@@ -367,6 +395,7 @@ memberAuth.post('/logout', async (c) => {
     }
   }
 
+  deleteCookie(c, 'memberAccessToken', { path: '/' });
   deleteCookie(c, 'memberRefreshToken', { path: '/' });
   return c.json({ success: true, message: 'Logout successful' });
 });

@@ -25,7 +25,7 @@ import {
 import { loginSchema } from '../schemas'
 import { secretKey, refreshSecretKey, checkRateLimit, isKeyRateLimited, clearRateLimit } from '../middleware'
 import { verifyGoogleToken } from '../google-auth'
-import { generateSecret, verifyToken, generateRecoveryCodes, totpUrl } from '../lib/totp'
+import { generateSecret, verifyToken, generateRecoveryCodes, hashRecoveryCodes, consumeRecoveryCode, totpUrl } from '../lib/totp'
 import { getClientIp } from '../lib/audit'
 import {
   accessTokenExpUnix,
@@ -55,7 +55,7 @@ auth.post('/login', async (c) => {
 
     const { email, password } = parsed.data
     const normalizedEmail = email.toLowerCase().trim()
-    const emailKey = `login:failed:email:${normalizedEmail}`
+    const emailKey = `admin-login:failed:email:${normalizedEmail}`
 
     if (await isKeyRateLimited(emailKey, 5)) {
       return c.json({
@@ -82,8 +82,9 @@ auth.post('/login', async (c) => {
 
     // Check if user has 2FA enabled
     if (admin.two_factor_enabled) {
-      const token = body.token;
-      if (!token) {
+      const token = typeof body.token === 'string' ? body.token.trim() : '';
+      const recoveryCode = typeof body.recoveryCode === 'string' ? body.recoveryCode.trim() : '';
+      if (!token && !recoveryCode) {
         return c.json({
           success: true,
           requiresTotp: true,
@@ -91,13 +92,21 @@ auth.post('/login', async (c) => {
         }, 200);
       }
 
-      // Verify TOTP token
-      if (!admin.totp_secret) {
-        await checkRateLimit(emailKey, 5, 15 * 60 * 1000)
-        return c.json({ success: false, message: 'Invalid two-factor authentication code' }, 401);
+      let twoFactorValid = false;
+      if (token && admin.totp_secret) {
+        twoFactorValid = verifyToken(admin.totp_secret, token);
       }
-      const valid = verifyToken(admin.totp_secret, token);
-      if (!valid) {
+
+      if (!twoFactorValid && (recoveryCode || token)) {
+        const candidate = recoveryCode || token;
+        const consumed = consumeRecoveryCode(admin.recovery_codes, candidate);
+        if (consumed.valid) {
+          twoFactorValid = true;
+          await updateRecoveryCodes(db, admin.id, consumed.remainingCodes);
+        }
+      }
+
+      if (!twoFactorValid) {
         await checkRateLimit(emailKey, 5, 15 * 60 * 1000)
         return c.json({ success: false, message: 'Invalid two-factor authentication code' }, 401);
       }
@@ -133,6 +142,14 @@ auth.post('/login', async (c) => {
       jti: refreshJti // Unique ID for refresh token tracking/revocation
     }
     const refreshToken = await sign(refreshPayload, refreshSecretKey)
+
+    setCookie(c, 'accessToken', accessToken, {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: 'Strict',
+      maxAge: ACCESS_TOKEN_TTL_SEC,
+      path: '/'
+    })
 
     setCookie(c, 'refreshToken', refreshToken, {
       httpOnly: true,
@@ -266,6 +283,14 @@ auth.post('/google', async (c) => {
     };
     const refreshToken = await sign(refreshPayload, refreshSecretKey);
 
+    setCookie(c, 'accessToken', accessToken, {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: 'Strict',
+      maxAge: ACCESS_TOKEN_TTL_SEC,
+      path: '/'
+    });
+
     setCookie(c, 'refreshToken', refreshToken, {
       httpOnly: true,
       secure: process.env.NODE_ENV === 'production',
@@ -369,6 +394,14 @@ auth.post('/refresh', async (c) => {
     }
     const newRefreshToken = await sign(newRefreshPayload, refreshSecretKey)
 
+    setCookie(c, 'accessToken', newAccessToken, {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: 'Strict',
+      maxAge: ACCESS_TOKEN_TTL_SEC,
+      path: '/'
+    })
+
     // Set new refresh token in cookie
     setCookie(c, 'refreshToken', newRefreshToken, {
       httpOnly: true,
@@ -390,8 +423,12 @@ auth.post('/refresh', async (c) => {
 
 auth.post('/logout', async (c) => {
   const authHeader = c.req.header('Authorization');
-  if (authHeader && authHeader.startsWith('Bearer ')) {
-    const token = authHeader.split(' ')[1];
+  const accessCookie = getCookie(c, 'accessToken');
+  const accessTokenToRevoke =
+    (authHeader && authHeader.startsWith('Bearer ') ? authHeader.split(' ')[1] : undefined) ||
+    accessCookie;
+  if (accessTokenToRevoke) {
+    const token = accessTokenToRevoke;
     try {
       const decoded = decode(token);
       // Extract jti from payload for blacklist by jti_token
@@ -429,6 +466,7 @@ auth.post('/logout', async (c) => {
       console.warn('Failed to verify refresh token during admin logout:', e);
     }
   }
+  deleteCookie(c, 'accessToken', { path: '/' })
   deleteCookie(c, 'refreshToken', { path: '/' })
   return c.json({ success: true, message: 'Logout successful' })
 })
@@ -471,12 +509,23 @@ auth.get('/totp/setup', async (c) => {
   }
 
   try {
+    const existing = await getAdminTotpData(db, payload.sub);
+    if (existing?.two_factor_enabled) {
+      return c.json(
+        {
+          success: false,
+          message: 'Two-factor authentication is already enabled. Disable 2FA first before setting up a new secret.',
+        },
+        409
+      );
+    }
+
     // Generate new secret and recovery codes
     const secret = generateSecret();
     const recoveryCodes = generateRecoveryCodes(8);
 
-    // Store in database (but don't enable 2FA yet)
-    await saveTotpSetup(db, payload.sub, secret, recoveryCodes);
+    // Store secret and hashed recovery codes in database (don't enable 2FA yet)
+    await saveTotpSetup(db, payload.sub, secret, hashRecoveryCodes(recoveryCodes));
 
     // Return URI for QR code generation and the secret as fallback
     const uri = totpUrl(secret, payload.email);
@@ -557,13 +606,12 @@ auth.post('/totp/disable', async (c) => {
 
     let valid = false;
 
-    // Try recovery code first (JSON array stored in DB)
+    // Try recovery code first (hashed JSON array stored in DB)
     if (recoveryCode && admin.recovery_codes.length > 0) {
-      try {
-        const codes: string[] = JSON.parse(admin.recovery_codes);
-        valid = codes.includes(recoveryCode.toUpperCase());
-      } catch {
-        // Invalid JSON format, ignore recovery code
+      const consumed = consumeRecoveryCode(admin.recovery_codes, recoveryCode);
+      if (consumed.valid) {
+        valid = true;
+        await updateRecoveryCodes(db, payload.sub, consumed.remainingCodes);
       }
     }
 
@@ -617,8 +665,8 @@ auth.post('/totp/recovery-codes', async (c) => {
     // Generate new recovery codes
     const newCodes = generateRecoveryCodes(8);
 
-    // Update in database
-    await updateRecoveryCodes(db, payload.sub, newCodes);
+    // Store hashed recovery codes in database
+    await updateRecoveryCodes(db, payload.sub, hashRecoveryCodes(newCodes));
 
     return c.json({ success: true, data: { recoveryCodes: newCodes } });
   } catch (error) {

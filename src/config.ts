@@ -1,3 +1,5 @@
+import { getAdminToken, setAdminToken, clearAdminToken } from './lib/tokenStore';
+
 export function apiUrl(path: string): string {
   if (path.startsWith('http://') || path.startsWith('https://')) {
     return path;
@@ -37,8 +39,10 @@ function isPublicApiPath(path: string): boolean {
 }
 
 function clearSessionAndRedirectToLogin() {
-  localStorage.removeItem('token');
-  localStorage.removeItem('role');
+  clearAdminToken();
+  if (typeof localStorage !== 'undefined') {
+    localStorage.removeItem('role');
+  }
   const path = window.location.pathname;
   // Avoid hard-reload loops on the login screen (and member portal)
   if (path === '/login' || path.startsWith('/login/') || path.startsWith('/portal')) {
@@ -48,7 +52,7 @@ function clearSessionAndRedirectToLogin() {
 }
 
 export async function apiFetch(path: string, options: RequestInit = {}) {
-  const token = typeof localStorage !== 'undefined' ? localStorage.getItem('token') : null;
+  const token = getAdminToken();
   const headers = {
     ...options.headers,
     ...(token ? { Authorization: `Bearer ${token}` } : {})
@@ -78,9 +82,7 @@ export async function apiFetch(path: string, options: RequestInit = {}) {
         (typeof data?.token === 'string' && data.token) ||
         null;
       if (data.success && newToken) {
-        if (typeof localStorage !== 'undefined') {
-          localStorage.setItem('token', newToken);
-        }
+        setAdminToken(newToken);
         // Retry original request with new token
         const retryHeaders = {
           ...headers,

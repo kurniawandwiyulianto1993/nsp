@@ -1,3 +1,4 @@
+import { getAdminToken, getMemberToken } from '../../lib/tokenStore';
 import React, { useState, useEffect } from 'react';
 import {
   XMarkIcon,
@@ -165,9 +166,8 @@ export const FeedbackDialog: React.FC<FeedbackDialogProps> = ({
     typeof window !== 'undefined' ? `${window.innerWidth}x${window.innerHeight}` : 'Unknown';
   const currentUserAgent = typeof navigator !== 'undefined' ? navigator.userAgent : 'Unknown';
 
-  const adminToken = typeof localStorage !== 'undefined' ? localStorage.getItem('token') : null;
-  const memberToken =
-    typeof localStorage !== 'undefined' ? localStorage.getItem('memberToken') : null;
+  const adminToken = getAdminToken();
+  const memberToken = getMemberToken();
   const effectiveToken = adminToken || memberToken;
 
   const handleSubmit = async (e: React.FormEvent) => {

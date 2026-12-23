@@ -1,32 +1,19 @@
 /**
- * Helper to append the active auth token to protected file URLs
- * when opening them in a new tab or rendering anchor links.
+ * Returns a safe relative URL for protected uploads without appending auth tokens to query strings.
+ * Authentication for `/uploads/*` relies on HttpOnly SameSite=Strict cookies (or Authorization header
+ * when fetched via JS), preventing tokens from leaking into browser history, Referer headers, or server logs.
  */
 export function getAuthenticatedFileUrl(rawUrl?: string | null): string {
   if (!rawUrl) return '';
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return '';
 
-  // Only append token for protected uploads
-  if (
-    !rawUrl.startsWith('/uploads/loans/') &&
-    !rawUrl.startsWith('/uploads/savings/') &&
-    !rawUrl.startsWith('/uploads/feedbacks/')
-  ) {
-    return rawUrl;
+  // Block dangerous URI schemes and external URLs for uploaded attachments
+  if (!trimmed.startsWith('/uploads/')) {
+    return '';
   }
 
-  if (typeof window === 'undefined') {
-    return rawUrl;
-  }
-
-  const token =
-    localStorage.getItem('token') ||
-    localStorage.getItem('memberToken') ||
-    sessionStorage.getItem('memberPreviewToken');
-
-  if (!token) {
-    return rawUrl;
-  }
-
-  const separator = rawUrl.includes('?') ? '&' : '?';
-  return `${rawUrl}${separator}token=${encodeURIComponent(token)}`;
+  // Strip any accidental query/fragment parameters
+  const cleanPath = trimmed.split(/[?#]/)[0];
+  return cleanPath;
 }

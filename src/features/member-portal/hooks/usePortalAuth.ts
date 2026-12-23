@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { portalApi, setPortalUnauthorizedHandler } from '../services/portalApi';
+import { getMemberToken, setMemberToken as setStoredMemberToken, clearMemberToken } from '../../../lib/tokenStore';
 
 export const PREVIEW_TOKEN_KEY = 'memberPreviewToken';
 export const PREVIEW_NAME_KEY = 'memberPreviewName';
@@ -8,7 +9,10 @@ export const PREVIEW_RETURN_KEY = 'memberPreviewReturn';
 export const GOOGLE_CLIENT_ID = import.meta.env.VITE_GOOGLE_CLIENT_ID as string | undefined;
 
 export function readPortalToken(): string | null {
-  return sessionStorage.getItem(PREVIEW_TOKEN_KEY) || localStorage.getItem('memberToken');
+  return (
+    (typeof sessionStorage !== 'undefined' ? sessionStorage.getItem(PREVIEW_TOKEN_KEY) : null) ||
+    getMemberToken()
+  );
 }
 
 export function usePortalAuth() {
@@ -38,7 +42,7 @@ export function usePortalAuth() {
   const completeMemberLogin = useCallback(
     (token: string) => {
       clearPreviewSession();
-      localStorage.setItem('memberToken', token);
+      setStoredMemberToken(token);
       setMemberToken(token);
       setError('');
     },
@@ -101,10 +105,32 @@ export function usePortalAuth() {
   useEffect(() => {
     setPortalUnauthorizedHandler(() => {
       clearPreviewSession();
+      clearMemberToken();
       setMemberToken(null);
     });
     return () => setPortalUnauthorizedHandler(null);
   }, [clearPreviewSession]);
+
+  // Silently restore in-memory member token from HttpOnly memberRefreshToken cookie on reload
+  useEffect(() => {
+    if (readPortalToken()) return;
+    let cancelled = false;
+    void portalApi
+      .post<{ token: string }>('/api/v1/member-auth/refresh', undefined, {
+        skipAuth: true,
+        credentials: 'include',
+      })
+      .then((res) => {
+        if (!cancelled && res.success && res.data?.token) {
+          setStoredMemberToken(res.data.token);
+          setMemberToken(res.data.token);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     if (memberToken || !GOOGLE_CLIENT_ID) return;
@@ -150,7 +176,7 @@ export function usePortalAuth() {
       return;
     }
     void portalApi.post('/api/v1/member-auth/logout', undefined, { skipAuth: true }).catch(() => {});
-    localStorage.removeItem('memberToken');
+    clearMemberToken();
     setMemberToken(null);
   }, [exitPreview, isPreview]);
 

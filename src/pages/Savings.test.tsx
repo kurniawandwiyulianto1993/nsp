@@ -1,3 +1,4 @@
+import { setAdminToken, clearAdminToken } from "../lib/tokenStore";
 import { expect, test, describe, beforeEach, afterEach, spyOn } from "bun:test";
 import { render, cleanup, screen, fireEvent, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
@@ -18,13 +19,15 @@ function renderSavings() {
 describe("Savings Component", () => {
   beforeEach(() => {
     localStorage.clear();
-    localStorage.setItem("token", "fake-token");
+    clearAdminToken();
+    setAdminToken("fake-token");
     localStorage.setItem("role", "superadmin");
   });
 
   afterEach(() => {
     cleanup();
     localStorage.clear();
+    clearAdminToken();
   });
 
   const setupMockApi = () => {

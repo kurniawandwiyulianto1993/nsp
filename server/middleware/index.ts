@@ -5,6 +5,7 @@ import db from '../db'
 import { hasPermission, type Permission } from '../../shared/permissions'
 import type { AppVariables, JwtPayload } from '../types/auth'
 import { isPublicAuthPath } from '../lib/authPaths'
+import { getClientIp } from '../lib/audit'
 
 export const secretKey: string = process.env.JWT_SECRET || Bun.env.JWT_SECRET || '';
 if (!secretKey) {
@@ -216,16 +217,7 @@ export const apiRateLimit = async (c: Context, next: Next) => {
     return next(); // Skip rate limiting when behind nginx or disabled
   }
 
-  const ip =
-    c.req.header('x-forwarded-for')?.split(',')[0]?.trim() ||
-    c.req.header('x-real-ip') ||
-    (() => {
-      try {
-        return getConnInfo(c).remote?.address || 'unknown-ip';
-      } catch {
-        return 'unknown-ip';
-      }
-    })();
+  const ip = getClientIp(c);
   const allowed = await checkRateLimit(`api:${ip}`, 60, 60 * 1000); // 60 req/min per IP
 
   if (!allowed) {

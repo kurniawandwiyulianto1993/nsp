@@ -1,4 +1,5 @@
 import { Hono } from 'hono';
+import { getCookie } from 'hono/cookie';
 import { verify, decode } from 'hono/jwt';
 import { existsSync } from 'node:fs';
 import { join, basename, extname } from 'node:path';
@@ -35,8 +36,8 @@ interface AuthContextResult {
 }
 
 /**
- * Extracts and verifies authentication token from Authorization header or ?token= query parameter.
- * Also verifies token is not in the blacklist.
+ * Extracts and verifies authentication token from Authorization header or HttpOnly access cookie.
+ * Query parameter ?token= is intentionally NOT accepted so tokens are never exposed in URLs/logs/history.
  */
 async function authenticateFileRequest(c: any): Promise<AuthContextResult> {
   const authHeader = c.req.header('Authorization');
@@ -45,7 +46,7 @@ async function authenticateFileRequest(c: any): Promise<AuthContextResult> {
   if (authHeader && authHeader.startsWith('Bearer ')) {
     token = authHeader.split(' ')[1];
   } else {
-    token = c.req.query('token');
+    token = getCookie(c, 'accessToken') || getCookie(c, 'memberAccessToken');
   }
 
   if (!token) {
