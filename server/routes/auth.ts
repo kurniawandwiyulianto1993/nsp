@@ -209,8 +209,31 @@ auth.post('/google', async (c) => {
           message: 'Akun belum terdaftar. Hubungi admin untuk mendaftar.'
         }, 403);
       }
-    } else if (!admin.google_id) {
-      // Link Google account to existing admin (first Google login)
+    }
+
+    // Enforce 2FA if enabled for this admin (prevent Google SSO from bypassing TOTP)
+    if (admin.two_factor_enabled) {
+      const totpToken = typeof body.token === 'string' ? body.token.trim() : '';
+      if (!totpToken) {
+        return c.json({
+          success: true,
+          requiresTotp: true,
+          data: { userId: admin.id, email: admin.email || googleUser.email }
+        }, 200);
+      }
+
+      if (!admin.totp_secret) {
+        return c.json({ success: false, message: 'Invalid two-factor authentication code' }, 401);
+      }
+
+      const valid = verifyToken(admin.totp_secret, totpToken);
+      if (!valid) {
+        return c.json({ success: false, message: 'Invalid two-factor authentication code' }, 401);
+      }
+    }
+
+    if (!admin.google_id) {
+      // Link Google account to existing admin (first Google login, after 2FA check)
       await linkGoogleAccount(db, admin.id, googleUser.sub, googleUser.name, googleUser.picture);
     }
 
