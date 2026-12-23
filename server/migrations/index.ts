@@ -40,6 +40,7 @@ import { createAddLoanPreApprovalMigration } from "./0050_add_loan_pre_approval"
 import { createAddLegalDocumentsMigration } from "./0051_add_legal_documents";
 import { createAddAgreementsMigration } from "./0052_add_agreements";
 import { createAddAdminTokenVersionMigration } from "./0053_add_admin_token_version";
+import { createHardenSsoAutoRegisterMigration } from "./0054_harden_sso_auto_register";
 import { createSyncLetterSequencesMigration } from "./0039_sync_letter_sequences";
 import { createSetEwaJournalCreatorSystemMigration } from "./0040_set_ewa_journal_creator_system";
 import { createFixDidiIrawanJournalDateMigration } from "./0041_fix_didi_irawan_journal_date";
@@ -110,6 +111,7 @@ export function buildSchemaMigrations(db: AppDb): Migration[] {
     createAddLegalDocumentsMigration(db),
     createAddAgreementsMigration(db),
     createAddAdminTokenVersionMigration(db),
+    createHardenSsoAutoRegisterMigration(db),
   ];
 }
 

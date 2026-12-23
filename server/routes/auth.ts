@@ -7,6 +7,8 @@ import {
   findAdminById,
   findAdminByGoogleOrEmail,
   getSsoAutoRegisterSetting,
+  getSsoAllowedDomains,
+  isEmailDomainAllowed,
   createSsoAdmin,
   linkGoogleAccount,
   checkRefreshTokenRevoked,
@@ -183,6 +185,14 @@ auth.post('/google', async (c) => {
       const ssoAllowed = await getSsoAutoRegisterSetting(db);
 
       if (ssoAllowed) {
+        const allowedDomains = await getSsoAllowedDomains(db);
+        if (!isEmailDomainAllowed(googleUser.email, allowedDomains)) {
+          return c.json({
+            success: false,
+            message: 'Domain email tidak diizinkan untuk pendaftaran SSO otomatis. Hubungi admin.'
+          }, 403);
+        }
+
         // Auto-register new admin with viewer role
         const id = crypto.randomUUID();
         await createSsoAdmin(db, {
@@ -192,7 +202,7 @@ auth.post('/google', async (c) => {
           name: googleUser.name,
           avatarUrl: googleUser.picture,
         });
-        admin = { id, email: googleUser.email, role: 'viewer' };
+        admin = { id, email: googleUser.email, role: 'viewer', token_version: 0 };
       } else {
         return c.json({
           success: false,

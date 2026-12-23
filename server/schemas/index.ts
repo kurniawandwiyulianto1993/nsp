@@ -382,6 +382,7 @@ export const ALLOWED_SETTINGS_KEYS = [
   'viewMemberShu',
   'selfRegister',
   'ssoAutoRegister',
+  'ssoAllowedDomains',
   'coopBankName',
   'coopBankAccountNumber',
   'coopBankAccountName',

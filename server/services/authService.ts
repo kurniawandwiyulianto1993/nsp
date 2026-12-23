@@ -26,6 +26,32 @@ export async function getSsoAutoRegisterSetting(database: Db): Promise<boolean> 
   return row?.value === 'true';
 }
 
+export function parseAllowedDomains(raw: string | null | undefined): string[] {
+  if (!raw) return [];
+  return raw
+    .split(/[,;\s]+/)
+    .map((d) => d.trim().toLowerCase().replace(/^@/, ''))
+    .filter((d) => d.length > 0 && d.includes('.'));
+}
+
+export async function getSsoAllowedDomains(database: Db): Promise<string[]> {
+  const row = await database
+    .query("SELECT value FROM settings WHERE key = 'ssoAllowedDomains'")
+    .get<SettingRow>();
+  const raw = row?.value?.trim()
+    ? row.value
+    : (process.env.SSO_ALLOWED_DOMAINS || Bun.env.SSO_ALLOWED_DOMAINS || '');
+  return parseAllowedDomains(raw);
+}
+
+export function isEmailDomainAllowed(email: string, allowedDomains: string[]): boolean {
+  if (allowedDomains.length === 0) return false;
+  const parts = email.trim().toLowerCase().split('@');
+  if (parts.length !== 2 || !parts[1]) return false;
+  const domain = parts[1];
+  return allowedDomains.includes(domain);
+}
+
 export async function createSsoAdmin(
   database: Db,
   data: { id: string; email: string; googleSub: string; name: string; avatarUrl: string }

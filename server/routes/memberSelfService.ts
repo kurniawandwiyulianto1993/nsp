@@ -67,6 +67,10 @@ memberSelfService.use('/*', async (c, next) => {
   if (!payload || payload.role !== 'member') {
     return c.json({ success: false, message: 'Unauthorized, member access only' }, 401);
   }
+  const method = c.req.method.toUpperCase();
+  if (payload.preview === true && method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS') {
+    return c.json({ success: false, message: 'Forbidden: preview session is read-only' }, 403);
+  }
   return next();
 });
 

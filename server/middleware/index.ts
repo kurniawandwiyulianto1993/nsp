@@ -46,7 +46,20 @@ export const authMiddleware = async (c: Context, next: Next) => {
     secret: secretKey,
     alg: 'HS256',
   })
-  return jwtMiddleware(c, next)
+  let previewBlocked = false;
+  const result = await jwtMiddleware(c, async () => {
+    const payload = c.get('jwtPayload') as JwtPayload | undefined;
+    const method = c.req.method.toUpperCase();
+    if (payload?.preview === true && method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS') {
+      previewBlocked = true;
+      return;
+    }
+    await next();
+  });
+  if (previewBlocked) {
+    return c.json({ success: false, message: 'Forbidden: preview session is read-only' }, 403);
+  }
+  return result;
 }
 
 export const requirePermission = (permission: Permission) => {

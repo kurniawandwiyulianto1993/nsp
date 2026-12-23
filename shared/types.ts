@@ -312,6 +312,7 @@ export interface SettingsData {
   viewMemberShu?: string | boolean;
   selfRegister?: string | boolean;
   ssoAutoRegister?: string | boolean;
+  ssoAllowedDomains?: string;
   coopBankName?: string;
   coopBankAccountNumber?: string;
   coopBankAccountName?: string;
